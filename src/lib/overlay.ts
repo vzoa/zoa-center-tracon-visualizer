@@ -12,6 +12,17 @@ import { buildRouteGeometry } from '~/lib/routeGeojson';
 
 export type OverlayKind = 'sid' | 'star' | 'app' | 'route';
 
+export const KIND_LINE_COLOR: Record<OverlayKind, string> = {
+  sid: '#10b981',
+  star: '#f59e0b',
+  app: '#a855f7',
+  route: '#3b82f6',
+};
+
+export const LINE_WIDTH = 3;
+export const CASING_WIDTH = LINE_WIDTH + 2;
+export const DASH_PATTERN: [number, number] = [4, 3];
+
 export interface Overlay {
   // Used as the Mapbox source-id suffix; must be unique across simultaneously-
   // rendered overlays.
@@ -87,7 +98,7 @@ export const uniqueOverlays = (overlays: Overlay[]): Overlay[] => [
   ...new Map(overlays.map((o) => [o.id, o])).values(),
 ];
 
-const pickBetterFix = (a: FixFeature, b: FixFeature): FixFeature =>
+export const pickBetterFix = (a: FixFeature, b: FixFeature): FixFeature =>
   b.properties.text.length > a.properties.text.length ? b : a;
 
 export const aggregateOverlayFixFeatures = (overlays: Overlay[]): FixFeature[] => {

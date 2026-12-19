@@ -22,7 +22,7 @@ SolidJS app visualizing Oakland Center (ZOA) and NorCal TRACON airspace on a Map
 
 ### Four rendering pipelines
 
-The map has four independent feature families, each with its own state tree. Polygons render through their own components; procedures, routes, and standalone fixes all flow through the unified `components/AviationOverlayLayers.tsx` (shared z-order anchors, single set of fix-source mounts). The four families share the same Mapbox instance but don't interact with each other's state.
+The map has four independent feature families, each with its own state tree. Polygons render through their own components; procedures, routes, and standalone fixes all flow through the unified `components/AviationOverlayLayers.tsx` (shared z-order anchors, single set of fix-source mounts), or in 3D through `components/AviationOverlayLayers3D.tsx` (see "3D overlays" below). The four families share the same Mapbox instance but don't interact with each other's state.
 
 1. **Static airspace polygons** (Center sectors + TRACON areas). Polygon definitions and colors are in `lib/config.ts`; display state (which sectors are visible, per-sector color, per-area selected config) is persisted to localStorage and optionally overridden by URL state for shareable links. Sectors of either facility can additionally be combined under a parent sector (see "Combined sectors" below). Rendered by `GeojsonPolySources` + `GeojsonPolyLayers`. Supports a **2D/3D toggle** (session-only, not persisted): 2D mode renders flat `fill` + `line` layers (default, top-down); 3D mode renders `fill-extrusion` layers using each polygon feature's `minAlt`/`maxAlt` properties (in 100s of feet) to set extrusion base/height, with altitude scaled by `ALTITUDE_SCALE` in `lib/defaults.ts` and `maxAlt: 999` (unlimited) capped at `MAX_ALT_VALUE` (FL600). Toggling also moves the camera to the pitch/bearing of that mode. The altitude info popup (`InfoPopup`) only shows in 2D mode — `altitudeHover` early-returns in 3D since stacked extrusions made the readout confusing.
 
@@ -175,6 +175,20 @@ Lives in `components/FixesDropdown.tsx` + `components/FixesPanel.tsx` (UI), `lib
 
 5. **Layer IDs match the existing color-sync hooks**: `-text-layer` suffix is auto-inverted by `BaseMapColorSync`, and `fixes-fix-points` is in the explicit circle list (alongside `procedure-fix-points` and `route-fix-points`). No new regex match is needed because standalone fixes don't draw line/casing layers.
 
+### 3D overlays
+
+In 3D, `App.tsx` mounts `components/AviationOverlayLayers3D.tsx` instead of `AviationOverlayLayers`. Both get the same `Overlay[]`, so the 2D map doesn't depend on any of this. The 3D component also gets an `OverlayAltitudes` (feet) per overlay, from the `overlayAltitudes` memo.
+
+1. **Published altitudes** are part of the geometry: each `LineVertex` has the `AltitudeLimits` of its fix, or `'ground'` on a runway or at an airport, or nothing between fixes (great circles, arcs, arrow tips). `lib/altitude.ts` parses navdata's `10000` and `FL240`. At KSFO, only 62 of 206 SID points and 106 of 203 STAR points have one.
+2. **Calculation** (`lib/altitudeProfile.ts`, `buildOverlayAltitudes`), only in 3D. Kept out of the overlays because it depends on the cruise altitude: overlays stay cached, and a new cruise altitude only changes source data.
+   - An "at or above" or "at or below" altitude is used as if it was exact, a range as its middle. In between, altitudes follow the distance. After its last known altitude a SID climbs 500 ft per NM up to cruise, a STAR stays level. A STAR without any altitude is at cruise.
+   - Sequences of a procedure get the same altitude where they meet, unless both publish a different one: the published altitude, or else the lowest that the sequences of the first rank reach (`sequenceRank`: runways for a SID, the trunk for a STAR or approach). Positions are compared, not fix names, because a SID can end at an arrow tip.
+   - The route line is at cruise, except at its airports and where it meets its own SID and STAR.
+   - The ground is at 0 ft everywhere.
+3. **Cruise altitude**: `settings.route.cruiseAltitude`, or the route's own in `routeCruise` (`App.tsx`, by route id, session-only), set in its expanded row. It isn't part of `DisplayedRoute`, because a new object there would mount the row and its layers again. A sequence that several routes use gets the cruise altitude of the last built one.
+4. **Drawing** (`lib/elevatedFeatures.ts`): lines are split into features of two points, because `line-z-offset` interpolates over `line-progress`. It can only read feature properties with `line-elevation-reference: 'sea'`. Fix dots are flat `fill-extrusion` cylinders, because circle layers can't be raised. A fix that lines pass at different altitudes is marked on each of them. Heights use the same exaggeration as the sectors (`ALTITUDE_SCALE`).
+5. **Stacking**: `AviationZOrderAnchors3D` is mounted below the sectors, and the 3D lines and markers insert below it. Sectors are see-through only for what is drawn before them. Lines drawn after them disappear inside a sector. Labels are drawn last.
+
 ### Color / dark-light sync
 
 Procedure line colors are per-kind (`SID emerald #10b981`, `STAR amber #f59e0b`, `APP purple #a855f7`) with a 2px-wider casing layer underneath for contrast against arbitrary polygon fills. `BaseMapColorSync` listens for Mapbox `styledata` and `idle` events and re-paints on every style change:
@@ -182,6 +196,8 @@ Procedure line colors are per-kind (`SID emerald #10b981`, `STAR amber #f59e0b`,
 - Layers ending in `-text-layer` get text color inverted.
 - `procedure-fix-points`, `route-fix-points`, and `fixes-fix-points` get circle fill/stroke inverted.
 - Layer ids matching `/^(sid|star|app|route)-(line-casing|arrow-casing)(-|$)/` get line color inverted (standalone fixes have no line layers, so they don't need this regex).
+
+The same rules match the 3D layers (`fix-3d-text-layer`, `sid-line-casing-3d-…`). `fix-markers-3d` gets the color of the 2D fix circles.
 
 A feedback-loop guard (`applying` flag) prevents `setPaintProperty` from re-triggering itself via `styledata`.
 
@@ -197,8 +213,9 @@ The labelled-view label layer (`altitude-view-labels`) deliberately does not end
 - Unchecked 2D polygon layers have opacity 0 (`getFillPaint` and `getLinePaint` in `lib/utils.ts`): Mapbox skips drawing them, but `queryRenderedFeatures` still finds the fills for the hover popup. Their color stays `transparent`, because `isTransparentFill` reads it. In 3D they keep opacity 1.
 - **Changing GeoJSON data** (`components/SourceData.tsx`): solid-map-gl's `Source` loses updates. It calls `setData` only while the source reports loaded, so a quick second update is dropped. For data that changes, give `Source` only the initial data (`untrack`) and put `<SourceData data={…} />` inside it. The fix sources and the labelled-view labels use it.
 - Dynamic Source/Layer via solid-map-gl: sources accept a `<Source>` wrapper with one or more child `<Layer>`s; the component tree mirrors Mapbox's source/layer hierarchy.
-- **Z-order anchors** (`components/ZOrderAnchor.tsx`): an empty-source symbol layer that marks a place in the layer stack. It has no `visibility: 'none'`, because solid-map-gl turns layout keys into `symbol-visibility`, which Mapbox rejects. `map.addLayer(style)` with no `beforeId` appends to the TOP of the stack. Four anchors, from bottom to top:
+- **Z-order anchors** (`components/ZOrderAnchor.tsx`): an empty-source symbol layer that marks a place in the layer stack. It has no `visibility: 'none'`, because solid-map-gl turns layout keys into `symbol-visibility`, which Mapbox rejects. `map.addLayer(style)` with no `beforeId` appends to the TOP of the stack. The anchors, from bottom to top:
   - `base-map-zorder-anchor` (`BaseMaps.tsx`): keeps the base maps below all other app layers.
+  - `route-3d-zorder-anchor` and `aviation-3d-zorder-anchor` (`AviationZOrderAnchors3D`): the 3D lines and fix markers, below the sectors (see "3D overlays").
   - `polygon-zorder-anchor` (`App.tsx`, right after both `GeojsonPolyLayers`): polygon layers that mount later (a TRACON config picked for the first time, the 2D ↔ 3D switch) insert below it instead of over procedures and labels. `GeojsonPolyLayers` passes it as `beforeId` once it exists.
   - `route-zorder-anchor` (`AviationOverlayLayers.tsx`): route lines insert below it, so a route added later doesn't paint over procedures.
   - `aviation-zorder-anchor` (`AviationOverlayLayers.tsx`): overlays added *after* the fix source mounts would otherwise paint over the fix dots and labels. `AviationOverlayLayers` mounts both anchors first, and every procedure line/arrow `<Layer>` uses `beforeId="aviation-zorder-anchor"` to insert below it. The procedure/route/fixes fix-sources remain `<Show>`-wrapped (mount only when there's data, so `addSource` sees populated features).

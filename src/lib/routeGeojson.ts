@@ -6,7 +6,9 @@ import {
   greatCircleCoords,
   isValidCoord,
   LineSegment,
+  LineVertex,
 } from '~/lib/mapGeometry';
+import { NO_LIMITS } from '~/lib/altitude';
 import { Route, RouteFix } from '~/lib/routeTypes';
 
 export const routeTotalNm = (route: Route): number => {
@@ -34,6 +36,8 @@ export interface RouteGeometry {
 }
 
 export const buildRouteGeometry = (route: Route): RouteGeometry => {
+  const altitudeAt = (fix: RouteFix): LineVertex['altitude'] =>
+    fix.identifier === route.departure || fix.identifier === route.destination ? 'ground' : NO_LIMITS;
   const lineSegments: LineSegment[] = [];
   const fixByKey = new Map<string, RouteFix>();
   // SID exit / STAR entry fixes are labeled by the procedure renderer; exclude
@@ -60,10 +64,11 @@ export const buildRouteGeometry = (route: Route): RouteGeometry => {
     if (segment.kind === 'direct') {
       if (!isValidCoord(segment.from.lat, segment.from.lon)) continue;
       if (!isValidCoord(segment.to.lat, segment.to.lon)) continue;
-      lineSegments.push({
-        coords: greatCircleCoords(segment.from.lat, segment.from.lon, segment.to.lat, segment.to.lon),
-        dashed: segment.dashed === true,
-      });
+      const coords = greatCircleCoords(segment.from.lat, segment.from.lon, segment.to.lat, segment.to.lon);
+      const vertices: LineVertex[] = coords.map((coord) => ({ coord }));
+      vertices[0].altitude = altitudeAt(segment.from);
+      vertices[vertices.length - 1].altitude = altitudeAt(segment.to);
+      lineSegments.push({ vertices, dashed: segment.dashed === true });
       addFix(segment.from);
       addFix(segment.to);
     } else {
@@ -71,12 +76,13 @@ export const buildRouteGeometry = (route: Route): RouteGeometry => {
       // segments between consecutive fixes approximate the great circle well.
       const validFixes = segment.fixes.filter((f) => isValidCoord(f.lat, f.lon));
       if (validFixes.length < 2) continue;
-      const coords: [number, number][] = [];
+      const vertices: LineVertex[] = [];
       for (const f of validFixes) {
-        const previous = coords[coords.length - 1];
-        coords.push([previous ? continuousLon(f.lon, previous[0]) : f.lon, f.lat]);
+        const previous = vertices[vertices.length - 1];
+        const lon = previous ? continuousLon(f.lon, previous.coord[0]) : f.lon;
+        vertices.push({ coord: [lon, f.lat], altitude: altitudeAt(f) });
       }
-      lineSegments.push({ coords, dashed: false });
+      lineSegments.push({ vertices, dashed: false });
       for (const f of validFixes) addFix(f);
     }
   }

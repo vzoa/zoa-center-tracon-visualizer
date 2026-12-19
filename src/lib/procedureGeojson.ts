@@ -1,4 +1,5 @@
 import { FixDescription, LegType, Point, Procedure, ProcedureKind, Sequence } from '~/lib/types';
+import { publishedLimits } from '~/lib/altitude';
 import {
   angleDifference,
   ARC_DISTANCE_NM,
@@ -13,6 +14,7 @@ import {
   generateArcPoints,
   isValidCoord,
   LineSegment,
+  LineVertex,
   manualLegTip,
   radiusToFixArc,
   runwayHeading,
@@ -59,10 +61,19 @@ const isRunwayThreshold = (point: Point): boolean => point.descriptions.includes
 
 const flushSegment = (
   segments: LineSegment[],
-  coords: [number, number][],
+  vertices: LineVertex[],
   dashed: boolean,
 ): void => {
-  if (coords.length >= 2) segments.push({ coords: [...coords], dashed });
+  if (vertices.length >= 2) segments.push({ vertices, dashed });
+};
+
+/** Points between two fixes, where no altitude is published. */
+const verticesOf = (coords: [number, number][]): LineVertex[] => coords.map((coord) => ({ coord }));
+
+/** A runway threshold sometimes has a published altitude. Without one, it is on the ground. */
+const runwayAltitude = (point: Point): LineVertex['altitude'] => {
+  const limits = publishedLimits(point);
+  return limits.min === null && limits.max === null ? 'ground' : limits;
 };
 
 /** The vertices between two consecutive fixes when the leg to the second one is curved. */
@@ -87,13 +98,16 @@ export const buildSequenceGeometry = (
   const fixFeatures: FixFeature[] = [];
   const arrowFeatures: ArrowFeature[] = [];
 
-  let currentCoords: [number, number][] = [];
+  let currentVertices: LineVertex[] = [];
   let previous: { latitude: number; longitude: number } | null = null;
   let dashOrigin: [number, number] | null = null;
   let isAtRunwayOrigin = false;
 
   if (kind === 'sid' && sequence.runwayOrigin) {
-    currentCoords.push([sequence.runwayOrigin.longitude, sequence.runwayOrigin.latitude]);
+    currentVertices.push({
+      coord: [sequence.runwayOrigin.longitude, sequence.runwayOrigin.latitude],
+      altitude: 'ground',
+    });
     previous = {
       latitude: sequence.runwayOrigin.latitude,
       longitude: sequence.runwayOrigin.longitude,
@@ -104,7 +118,7 @@ export const buildSequenceGeometry = (
   for (const [index, point] of sequence.points.entries()) {
     if (kind === 'app' && isMissedApproachBoundary(point)) {
       if (isRunwayThreshold(point) && hasCoords(point)) {
-        currentCoords.push([point.longitude, point.latitude]);
+        currentVertices.push({ coord: [point.longitude, point.latitude], altitude: runwayAltitude(point) });
         fixFeatures.push({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [point.longitude, point.latitude] },
@@ -124,10 +138,10 @@ export const buildSequenceGeometry = (
           magneticCorrection,
           isAtRunwayOrigin ? sequence.transition ?? null : null,
         );
-        if (arc) currentCoords.push(...arc.coords);
-        currentCoords.push([tip.longitude, tip.latitude]);
-        flushSegment(lineSegments, currentCoords, false);
-        currentCoords = [];
+        if (arc) currentVertices.push(...verticesOf(arc.coords));
+        currentVertices.push({ coord: [tip.longitude, tip.latitude] });
+        flushSegment(lineSegments, currentVertices, false);
+        currentVertices = [];
 
         const backBearing = (courseTrue + 180) % 360;
         const leftWing = destinationPoint(
@@ -165,11 +179,12 @@ export const buildSequenceGeometry = (
     if (!hasCoords(point)) continue;
 
     const coord: [number, number] = [point.longitude, point.latitude];
+    const vertex: LineVertex = { coord, altitude: publishedLimits(point) };
 
     if (dashOrigin) {
-      lineSegments.push({ coords: [dashOrigin, coord], dashed: true });
+      lineSegments.push({ vertices: [{ coord: dashOrigin }, vertex], dashed: true });
       dashOrigin = null;
-      currentCoords = [coord];
+      currentVertices = [vertex];
     } else {
       // Arc from runway if the angle to this fix is steep
       if (isAtRunwayOrigin && previous) {
@@ -193,11 +208,12 @@ export const buildSequenceGeometry = (
             );
             const arcDist = Math.min(dist / 2, ARC_DISTANCE_NM);
             const arc = generateArcPoints(previous, rwyHdgTrue, bearing, arcDist);
-            currentCoords.push(...arc.coords);
+            currentVertices.push(...verticesOf(arc.coords));
           }
         }
       }
-      currentCoords.push(...curvedLegCoords(sequence.points[index - 1], point, magneticCorrection), coord);
+      const curve = curvedLegCoords(sequence.points[index - 1], point, magneticCorrection);
+      currentVertices.push(...verticesOf(curve), vertex);
     }
 
     fixFeatures.push({
@@ -209,7 +225,7 @@ export const buildSequenceGeometry = (
     isAtRunwayOrigin = false;
   }
 
-  flushSegment(lineSegments, currentCoords, false);
+  flushSegment(lineSegments, currentVertices, false);
 
   return { lineSegments, fixFeatures, arrowFeatures };
 };

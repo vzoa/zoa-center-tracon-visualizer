@@ -33,6 +33,10 @@ export interface Settings {
     /** List the member sectors (with their own altitudes) under each combined sector. */
     expandCombinedSectors: boolean;
   };
+  route: {
+    /** Feet. Each route can have its own instead. Only used in 3D. */
+    cruiseAltitude: number;
+  };
 }
 
 export interface PopupState {

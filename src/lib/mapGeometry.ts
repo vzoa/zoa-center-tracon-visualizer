@@ -288,8 +288,24 @@ export interface ArrowFeature {
   properties: Record<string, never>;
 }
 
+/** The altitudes (feet) published at a fix. Null: no limit on that side. */
+export interface AltitudeLimits {
+  min: number | null;
+  max: number | null;
+}
+
+/** A point of a line. */
+export interface LineVertex {
+  coord: [number, number];
+  /**
+   * What is known about the altitude here, for 3D: the limits published at a fix, or `ground` on a
+   * runway and at an airport. Not set between fixes (great circles, arcs, arrow tips).
+   */
+  altitude?: AltitudeLimits | 'ground';
+}
+
 export interface LineSegment {
-  coords: [number, number][];
+  vertices: LineVertex[];
   dashed: boolean;
 }
 
@@ -308,6 +324,6 @@ export interface SequenceGeometry {
 export const lineSegmentsToFeatures = (segments: LineSegment[]): LineFeature[] =>
   segments.map((seg) => ({
     type: 'Feature',
-    geometry: { type: 'LineString', coordinates: seg.coords },
+    geometry: { type: 'LineString', coordinates: seg.vertices.map((v) => v.coord) },
     properties: { dashed: seg.dashed },
   }));

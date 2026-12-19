@@ -10,6 +10,8 @@ import {
 import { Component, Show } from 'solid-js';
 import { Settings } from '~/lib/types';
 import { SetStoreFunction } from 'solid-js/store';
+import { CruiseAltitudeInput } from '~/components/CruiseAltitudeInput';
+import { DEFAULT_CRUISE_ALTITUDE } from '~/lib/defaults';
 
 interface SettingsProps {
   settings: Settings;
@@ -58,6 +60,15 @@ export const SettingsDialog: Component<SettingsProps> = (props) => {
             onChange={(val: boolean) => props.setSettings('popup', 'expandCombinedSectors', val)}
           ></Checkbox>
           <label class="ml-1.5">Popup: show the sectors inside combined sectors</label>
+        </div>
+        <div class="flex items-center">
+          <CruiseAltitudeInput
+            value={props.settings.route.cruiseAltitude}
+            onChange={(feet) => props.setSettings('route', 'cruiseAltitude', feet ?? DEFAULT_CRUISE_ALTITUDE)}
+            label="Default cruise altitude in feet"
+            class="w-20 border-slate-400"
+          />
+          <span class="ml-1.5">Routes in 3D: cruise altitude (ft), unless a route has its own</span>
         </div>
       </DialogContent>
     </Dialog>
