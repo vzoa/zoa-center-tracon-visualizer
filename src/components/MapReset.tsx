@@ -1,10 +1,11 @@
 import { Component, createMemo, Setter, Show } from 'solid-js';
 import { Viewport } from 'solid-map-gl';
-import { DEFAULT_VIEWPORT } from '~/lib/defaults';
 
 interface MapResetProps {
   viewport: Viewport;
   setViewport: Setter<Viewport>;
+  /** The view to reset to; its bearing follows the selected north reference. */
+  defaultViewport: Viewport;
 }
 
 const viewportsMatch = (v1: Viewport, v2: Viewport): boolean =>
@@ -15,13 +16,13 @@ const viewportsMatch = (v1: Viewport, v2: Viewport): boolean =>
   v1.pitch == v2.pitch;
 
 export const MapReset: Component<MapResetProps> = (props) => {
-  const displayed = createMemo(() => !viewportsMatch(props.viewport, DEFAULT_VIEWPORT));
+  const displayed = createMemo(() => !viewportsMatch(props.viewport, props.defaultViewport));
 
   return (
     <Show when={displayed()}>
       <div
         class="text-gray-700 font-bold text-sm hover:cursor-pointer border border-gray-400 rounded p-1 bg-white/50 hover:bg-gray-300/50 transition"
-        onClick={() => props.setViewport(DEFAULT_VIEWPORT)}
+        onClick={() => props.setViewport(props.defaultViewport)}
       >
         Reset map view
       </div>

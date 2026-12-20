@@ -27,6 +27,9 @@ export interface MountedBaseMapState {
   hasMounted: boolean;
 }
 
+/** Which north is up on the map: true (Mapbox default) or magnetic (as on STARS scopes). */
+export type NorthReference = 'true' | 'magnetic';
+
 export interface Settings {
   popup: {
     showUncheckedSectors: boolean;
