@@ -1,10 +1,16 @@
 import { makePersisted } from '@solid-primitives/storage';
 import { Accessor, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
-import { DEFAULT_MAP_STYLE, DEFAULT_SETTINGS, DEFAULT_VIEWPORT } from '~/lib/defaults';
+import { BEARING_3D_OFFSET, DEFAULT_MAP_STYLE, DEFAULT_SETTINGS } from '~/lib/defaults';
 import { Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui-core';
 import { MapStyleSelector } from '~/components/MapStyleSelector';
 import { createStore, produce } from 'solid-js/store';
-import { BASE_MAPS, CENTER_POLY_DEFINITIONS, TRACON_POLY_DEFINITIONS } from '~/lib/config';
+import {
+  BASE_MAPS,
+  CENTER_POLY_DEFINITIONS,
+  DEFAULT_VIEWPORT,
+  MAGNETIC_VARIATION_DEG,
+  TRACON_POLY_DEFINITIONS,
+} from '~/lib/config';
 import {
   CenterAirspaceDisplayState,
   AppDisplayState,
@@ -12,6 +18,7 @@ import {
   CenterCombination,
   FillPaint,
   MountedBaseMapState,
+  NorthReference,
   PersistedBaseMapState,
   PopupState,
   Settings,
@@ -24,6 +31,7 @@ import {
 import { Checkbox } from '~/components/ui-core/Checkbox';
 import { Footer } from '~/components/Footer';
 import { MapReset } from '~/components/MapReset';
+import { SegmentedToggleButton } from '~/components/SegmentedToggleButton';
 
 // Mapbox
 import MapGL from 'solid-map-gl';
@@ -209,14 +217,27 @@ const App: Component = () => {
   const [displayedRoute, setDisplayedRoute] = createSignal<Route | null>(null);
   const [is3D, setIs3D] = createSignal(false);
 
-  const toggle3D = () => {
-    const newIs3D = !is3D();
+  // Which north points up. Persisted because the viewport (bearing included) is persisted.
+  // Only the camera rotates; overlay geometry is always in true coordinates.
+  const [northReference, setNorthReference] = makePersisted(createSignal<NorthReference>('true'), {
+    name: 'northReference',
+  });
+  const northBearing = () => (northReference() === 'magnetic' ? MAGNETIC_VARIATION_DEG : 0);
+  const defaultViewport = createMemo(() => ({ ...DEFAULT_VIEWPORT, bearing: northBearing() }));
+
+  const setViewMode = (mode: '2d' | '3d') => {
+    const newIs3D = mode === '3d';
     setIs3D(newIs3D);
     setViewport((v) => ({
       ...v,
       pitch: newIs3D ? 50 : 0,
-      bearing: newIs3D ? -15 : 0,
+      bearing: northBearing() + (newIs3D ? BEARING_3D_OFFSET : 0),
     }));
+  };
+
+  const changeNorthReference = (north: NorthReference) => {
+    setNorthReference(north);
+    setViewport((v) => ({ ...v, bearing: northBearing() + (is3D() ? BEARING_3D_OFFSET : 0) }));
   };
 
   const altitudeHover = (evt: MapMouseEvent) => {
@@ -828,13 +849,23 @@ const App: Component = () => {
         </Show>
 
         <div class="absolute top-5 right-5 z-50 flex space-x-2">
-          <MapReset viewport={viewport()} setViewport={setViewport} />
-          <div
-            class="text-gray-700 font-bold text-sm hover:cursor-pointer border border-gray-400 rounded p-1 bg-white/50 hover:bg-gray-300/50 transition select-none"
-            onClick={toggle3D}
-          >
-            {is3D() ? '2D' : '3D'}
-          </div>
+          <MapReset viewport={viewport()} setViewport={setViewport} defaultViewport={defaultViewport()} />
+          <SegmentedToggleButton
+            options={[
+              { value: 'true', label: 'True N', description: 'true north up' },
+              { value: 'magnetic', label: 'Mag N', description: `magnetic north up (${MAGNETIC_VARIATION_DEG}°E)` },
+            ]}
+            value={northReference()}
+            onChange={changeNorthReference}
+          />
+          <SegmentedToggleButton
+            options={[
+              { value: '2d', label: '2D', description: '2D view (flat, top-down)' },
+              { value: '3d', label: '3D', description: '3D view (sectors extruded by altitude)' },
+            ]}
+            value={is3D() ? '3d' : '2d'}
+            onChange={setViewMode}
+          />
         </div>
 
         <MapGL

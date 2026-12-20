@@ -1,4 +1,3 @@
-import { Viewport } from 'solid-map-gl';
 import { MapStyle, Settings } from '~/lib/types';
 
 /** Multiplier to convert minAlt/maxAlt (100s of feet) to meters, with a visual amplification factor. */
@@ -12,12 +11,8 @@ export const DEFAULT_MAP_STYLE: MapStyle = {
   disabled: false,
 };
 
-export const DEFAULT_VIEWPORT: Viewport = {
-  center: [-122.4, 37.8],
-  zoom: 6.5,
-  pitch: 0,
-  bearing: 0,
-};
+/** Extra bearing applied on top of the north reference when the map is in 3D mode. */
+export const BEARING_3D_OFFSET = -15;
 
 export const DEFAULT_SETTINGS: Settings = {
   popup: {

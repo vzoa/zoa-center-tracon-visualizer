@@ -7,6 +7,7 @@ import {
   TraconPolyDefinition,
 } from '~/lib/types';
 import { DEFAULT_MAP_STYLE } from '~/lib/defaults';
+import { Viewport } from 'solid-map-gl';
 
 ///////////////////////////////////////////////////
 // Center Areas
@@ -116,6 +117,19 @@ import lemoore from '~/polys/tracon/mil/lemoore.geojson';
 import fallon from '~/polys/tracon/mil/fallon.geojson';
 import sfowTravis from '~/polys/tracon/mil/sfow-travis.geojson';
 import sfoeTravis from '~/polys/tracon/mil/sfoe-travis.geojson';
+
+///////////////////////////////////////////////////
+// Facility
+///////////////////////////////////////////////////
+export const MAGNETIC_VARIATION_DEG = 14;
+
+/** Initial map view and the view "Reset map view" returns to (its bearing follows the north reference). */
+export const DEFAULT_VIEWPORT: Viewport = {
+  center: [-122.4, 37.8],
+  zoom: 6.5,
+  pitch: 0,
+  bearing: 0,
+};
 
 ///////////////////////////////////////////////////
 // Base Maps
@@ -794,10 +808,6 @@ export const TRACON_POLY_DEFINITIONS: TraconPolyDefinition[] = [
 ];
 
 export const SECTOR_AREA_MAP = new Map<string, string>([
-  ...CENTER_POLY_DEFINITIONS.flatMap((area) =>
-    area.sectors.map((s) => [s.sectorName, area.name] as const),
-  ),
-  ...TRACON_POLY_DEFINITIONS.flatMap((def) =>
-    def.polys.sectorConfigs.map((s) => [s.sectorName, def.name] as const),
-  ),
+  ...CENTER_POLY_DEFINITIONS.flatMap((area) => area.sectors.map((s) => [s.sectorName, area.name] as const)),
+  ...TRACON_POLY_DEFINITIONS.flatMap((def) => def.polys.sectorConfigs.map((s) => [s.sectorName, def.name] as const)),
 ]);
