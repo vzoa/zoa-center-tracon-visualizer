@@ -1,10 +1,11 @@
-import { Component, createEffect, createMemo, createSignal, For, Show } from 'solid-js';
+import { Accessor, Component, createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { AppDisplayState, TraconAirspaceConfig, TraconAirspaceConfigDependentGroup } from '~/lib/types';
 import { SetStoreFunction } from 'solid-js/store';
 import { Select } from '@kobalte/core/select';
 import { SelectContent, SelectItem, SelectTrigger, SelectValue, Checkbox } from './ui-core';
 import { cn } from '~/lib/utils';
 import { useSectorState } from '~/lib/useSectorState';
+import { compareSectorNames } from '~/lib/centerCombinations';
 
 interface SectorDisplayWithControlsProps {
   airspaceGroup: string | TraconAirspaceConfigDependentGroup;
@@ -15,6 +16,8 @@ interface SectorDisplayWithControlsProps {
   dependentOnConfig?: TraconAirspaceConfig;
   hideHeader?: boolean;
   hideConfigSelector?: boolean;
+  // Center only: combined sectors (parents included) mapped to their parent.
+  centerOwners?: Accessor<ReadonlyMap<string, string>>;
 }
 
 export const SectorDisplayWithControls: Component<SectorDisplayWithControlsProps> = (props) => {
@@ -36,11 +39,28 @@ export const SectorDisplayWithControls: Component<SectorDisplayWithControlsProps
   });
 
   const sectors = createMemo(() => thisAirspaceGroup()?.sectors);
-  const checkedSectors = createMemo(() => sectors()?.filter((s) => s.isDisplayed));
+
+  // Combined members follow their parent, so their own checkbox and color are locked.
+  const parentOf = (sectorName: string): string | undefined => {
+    const owner = props.centerOwners?.().get(sectorName);
+    return owner !== undefined && owner !== sectorName ? owner : undefined;
+  };
+  const membersOf = (sectorName: string): string[] =>
+    [...(props.centerOwners?.() ?? new Map<string, string>())]
+      .filter(([sector, owner]) => owner === sectorName && sector !== sectorName)
+      .map(([sector]) => sector);
+  const centerSector = (sectorName: string) =>
+    props.store.centerDisplayStates.flatMap((a) => a.sectors).find((s) => s.name === sectorName);
+
+  const combinedMembers = createMemo(
+    () => new Set((sectors() ?? []).filter((s) => parentOf(s.name) !== undefined).map((s) => s.name)),
+  );
+  const controllableSectors = createMemo(() => sectors()?.filter((s) => !combinedMembers().has(s.name)));
+  const checkedSectors = createMemo(() => controllableSectors()?.filter((s) => s.isDisplayed));
 
   const showCheckAll = createMemo(() => {
     const checked = checkedSectors();
-    const total = sectors();
+    const total = controllableSectors();
     if (checked === undefined || total === undefined) {
       return false;
     }
@@ -64,7 +84,7 @@ export const SectorDisplayWithControls: Component<SectorDisplayWithControlsProps
   };
 
   const handleToggleAll = (value: boolean) => {
-    sectorState.toggleAllSectors(props.displayType, props.airspaceGroup as string, value);
+    sectorState.toggleAllSectors(props.displayType, props.airspaceGroup as string, value, combinedMembers());
   };
 
   return (
@@ -174,21 +194,50 @@ export const SectorDisplayWithControls: Component<SectorDisplayWithControlsProps
 
         <Show when={isExpanded()}>
           <For each={sectors()}>
-            {(sector) => (
-              <div class="flex justify-between">
-                <Checkbox
-                  label={sector.name}
-                  checked={sector.isDisplayed}
-                  onChange={(val: boolean) => handleCheckboxChange(sector.name, val)}
-                />
-                <input
-                  type="color"
-                  value={sector.color}
-                  class="w-6 h-6 mr-2"
-                  onChange={(e) => handleColorChange(sector.name, e.target.value)}
-                />
-              </div>
-            )}
+            {(sector) => {
+              const parent = () => parentOf(sector.name);
+              const members = () => membersOf(sector.name);
+              // A combined member shows its parent's visibility and color.
+              const shown = () => (parent() !== undefined ? centerSector(parent()!) ?? sector : sector);
+              return (
+                <div class="flex justify-between items-center">
+                  <div class="flex items-center">
+                    <Checkbox
+                      label={sector.name}
+                      checked={shown().isDisplayed}
+                      disabled={parent() !== undefined}
+                      class={cn({ 'opacity-60': parent() !== undefined })}
+                      onChange={(val: boolean) => handleCheckboxChange(sector.name, val)}
+                    />
+                    <Show when={parent()}>
+                      {(p) => (
+                        <span
+                          class="ml-2 text-xs text-slate-400"
+                          title={`Combined into ${p()}: sector ${p()} controls its visibility and color`}
+                        >
+                          → {p()}
+                        </span>
+                      )}
+                    </Show>
+                    <Show when={members().length > 0}>
+                      <span
+                        class="ml-2 text-xs text-slate-400"
+                        title={`Combined sector, also works ${members().toSorted(compareSectorNames).join(', ')}`}
+                      >
+                        +{members().length}
+                      </span>
+                    </Show>
+                  </div>
+                  <input
+                    type="color"
+                    value={shown().color}
+                    disabled={parent() !== undefined}
+                    class={cn('w-6 h-6 mr-2', { 'opacity-60 cursor-not-allowed': parent() !== undefined })}
+                    onChange={(e) => handleColorChange(sector.name, e.target.value)}
+                  />
+                </div>
+              );
+            }}
           </For>
         </Show>
       </div>

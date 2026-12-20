@@ -7,12 +7,14 @@ import { getFillExtrusionPaint, getFillPaint, getLinePaint } from '~/lib/utils';
 type BaseProps = { displayStateStore: AppDisplayState; is3D: Accessor<boolean> };
 
 export const GeojsonPolyLayers: Component<
-  (BaseProps & { type: 'center' }) | (BaseProps & { type: 'tracon'; allPolys: TraconPolyDefinition[] })
+  | (BaseProps & { type: 'center'; centerOwners: Accessor<ReadonlyMap<string, string>> })
+  | (BaseProps & { type: 'tracon'; allPolys: TraconPolyDefinition[] })
 > = (props) => {
   const { layers, getLayerId, shouldRender, isVisible } = useLayerManagement(
     props.type,
     props.displayStateStore,
     props.type === 'tracon' ? props.allPolys : undefined,
+    props.type === 'center' ? props.centerOwners : undefined,
   );
 
   return (

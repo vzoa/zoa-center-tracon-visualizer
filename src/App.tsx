@@ -9,6 +9,7 @@ import {
   CenterAirspaceDisplayState,
   AppDisplayState,
   CenterAreaDefinition,
+  CenterCombination,
   FillPaint,
   MountedBaseMapState,
   PersistedBaseMapState,
@@ -42,6 +43,10 @@ import { InfoPopup } from '~/components/InfoPopup';
 import { TopMenuBar, OpenMenu } from '~/components/TopMenuBar';
 import { AviationOverlayLayers } from '~/components/AviationOverlayLayers';
 import { ShareButton } from '~/components/ShareButton';
+import { CenterCombinePanel } from '~/components/CenterCombinePanel';
+import { buildOwnerMap, sanitizeCombinations } from '~/lib/centerCombinations';
+import { Combine } from 'lucide-solid';
+import { cn } from '~/lib/utils';
 import { Coord, Route, RouteInput, RouteProcedureEntry } from '~/lib/routeTypes';
 import { buildRoute } from '~/lib/routeBuilder';
 import { procedureKey } from '~/lib/procedureGeojson';
@@ -60,6 +65,7 @@ import {
   decodeStateFromURL,
   applyURLStateToDefaults,
   getURLConfigState,
+  getURLCombinations,
   DEFAULT_CONFIGS,
 } from '~/lib/urlState';
 
@@ -177,6 +183,18 @@ const App: Component = () => {
     );
     setAllStore(urlDisplayState);
   }
+
+  // Combined center sectors live apart from the per-sector display state, so un-combining
+  // restores each sector's own color and visibility. A share link replaces the stored ones
+  // (a link without combinations clears them, like it resets sectors to defaults).
+  const [centerCombinations, setCenterCombinations] = makePersisted(createSignal<CenterCombination[]>([]), {
+    name: 'centerCombinations',
+  });
+  setCenterCombinations(
+    decodedURLState ? getURLCombinations(decodedURLState) : sanitizeCombinations(centerCombinations()),
+  );
+  const centerOwners = createMemo(() => buildOwnerMap(centerCombinations()));
+  const [combinePanelOpen, setCombinePanelOpen] = createSignal(false);
 
   const [popup, setPopup] = createStore<PopupState>({
     hoveredPolys: [],
@@ -696,6 +714,7 @@ const App: Component = () => {
             <Show when={activeTab() === 'center'}>
               <SectorDisplayWithControls
                 displayType="center"
+                centerOwners={centerOwners}
                 airspaceGroup={'Area North'}
                 store={allStore}
                 setStore={setAllStore}
@@ -703,6 +722,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="center"
+                centerOwners={centerOwners}
                 airspaceGroup={'Area East'}
                 store={allStore}
                 setStore={setAllStore}
@@ -710,6 +730,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="center"
+                centerOwners={centerOwners}
                 airspaceGroup={'Area South'}
                 store={allStore}
                 setStore={setAllStore}
@@ -717,6 +738,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="center"
+                centerOwners={centerOwners}
                 airspaceGroup={'Pac North'}
                 store={allStore}
                 setStore={setAllStore}
@@ -724,6 +746,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="center"
+                centerOwners={centerOwners}
                 airspaceGroup={'Pac South'}
                 store={allStore}
                 setStore={setAllStore}
@@ -731,7 +754,27 @@ const App: Component = () => {
             </Show>
           </Section>
         </div>
-        <Footer />
+        <div>
+          <Show when={activeTab() === 'center'}>
+            <div class="flex justify-center mb-2">
+              <button
+                class={cn(
+                  'flex items-center gap-1.5 h-8 px-3 text-sm font-medium rounded text-white transition-colors cursor-pointer',
+                  combinePanelOpen() ? 'bg-slate-600 ring-1 ring-blue-400/60' : 'bg-slate-700 hover:bg-slate-600',
+                )}
+                title="Combine center sectors onto one controller"
+                onClick={() => setCombinePanelOpen(!combinePanelOpen())}
+              >
+                <Combine class="w-4 h-4" />
+                Combine sectors
+                <Show when={centerCombinations().length > 0}>
+                  <span class="text-xs text-slate-300">({centerCombinations().length})</span>
+                </Show>
+              </button>
+            </div>
+          </Show>
+          <Footer />
+        </div>
       </div>
       <div class="flex flex-col grow min-w-0">
         <TopMenuBar
@@ -754,10 +797,26 @@ const App: Component = () => {
             sfoConfig={sfoConfig}
             oakConfig={oakConfig}
             sjcConfig={sjcConfig}
+            centerCombinations={centerCombinations}
           />
         </TopMenuBar>
         <div class="grow relative">
-        <InfoPopup popupState={popup} settings={settings} />
+        <InfoPopup
+          popupState={popup}
+          settings={settings}
+          centerOwners={centerOwners}
+          clearLeftPanel={combinePanelOpen()}
+        />
+
+        <Show when={combinePanelOpen()}>
+          <CenterCombinePanel
+            combinations={centerCombinations}
+            setCombinations={(next) => setCenterCombinations(next)}
+            store={allStore}
+            setStore={setAllStore}
+            onClose={() => setCombinePanelOpen(false)}
+          />
+        </Show>
 
         <div class="absolute top-5 right-5 z-50 flex space-x-2">
           <MapReset viewport={viewport()} setViewport={setViewport} />
@@ -786,7 +845,7 @@ const App: Component = () => {
           <BaseMapColorSync isDark={mapStyle().label === 'World Dark'} />
           <GeojsonPolySources sources={allSources} />
           <GeojsonPolyLayers displayStateStore={allStore} type="tracon" allPolys={TRACON_POLY_DEFINITIONS} is3D={is3D} />
-          <GeojsonPolyLayers displayStateStore={allStore} type="center" is3D={is3D} />
+          <GeojsonPolyLayers displayStateStore={allStore} type="center" is3D={is3D} centerOwners={centerOwners} />
           <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
         </MapGL>
         </div>

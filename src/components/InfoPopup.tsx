@@ -1,22 +1,27 @@
-import { Component, createMemo, For, Show } from 'solid-js';
-import { FillPaint, PopupState, Settings } from '~/lib/types';
-import { SECTOR_AREA_MAP } from '~/lib/config';
-import { comparePolyAlts, getFillColor, isTransparentFill } from '~/lib/geojson';
+import { Accessor, Component, createMemo, For, Show } from 'solid-js';
+import { PopupState, Settings } from '~/lib/types';
+import { buildPopupRows } from '~/lib/popupRows';
 import { createMousePosition } from '@solid-primitives/mouse';
 import { cn } from '~/lib/utils';
 
 interface InfoPopupProps {
   popupState: PopupState;
   settings: Settings;
+  centerOwners: Accessor<ReadonlyMap<string, string>>;
+  /** Move the pinned (non-follow-mouse) popup right, clear of a panel docked on the map's left edge. */
+  clearLeftPanel?: boolean;
 }
 
+const formatMinAlt = (alt: number) => (alt === 0 ? 'SFC' : alt.toString().padStart(3, '0'));
+const formatMaxAlt = (alt: number) => (alt === 999 ? 'UNL' : alt.toString().padStart(3, '0'));
+
 export const InfoPopup: Component<InfoPopupProps> = (props) => {
-  const sortedPolys = createMemo(() =>
-    props.popupState.hoveredPolys.toSorted(comparePolyAlts).map((p) => ({
-      poly: p,
-      isTransparent: isTransparentFill(p.layer?.paint as FillPaint),
-      color: getFillColor(p.layer?.paint as FillPaint),
-    })),
+  const rows = createMemo(() =>
+    buildPopupRows(
+      props.popupState.hoveredPolys,
+      props.centerOwners(),
+      props.settings.popup.expandCombinedSectors ?? false,
+    ),
   );
   const pos = createMousePosition(window);
   const styleOffset = createMemo(() =>
@@ -30,40 +35,29 @@ export const InfoPopup: Component<InfoPopupProps> = (props) => {
           class={cn(
             'bg-gray-200/80 rounded border border-gray-800 p-1.5 z-40 items-center',
             { fixed: props.settings.popup.followMouse },
-            { 'absolute top-14 left-5 w-48': !props.settings.popup.followMouse },
+            { 'absolute top-14 w-48': !props.settings.popup.followMouse },
+            { 'left-5': !props.settings.popup.followMouse && !props.clearLeftPanel },
+            { 'left-[372px]': !props.settings.popup.followMouse && props.clearLeftPanel },
           )}
           style={styleOffset()}
         >
           <table>
-            <For each={sortedPolys()}>
-              {(polyInfo) => (
-                <tr>
+            <For each={rows()}>
+              {(row) => (
+                <tr class={cn({ 'text-xs': row.isMember })}>
                   <td
                     class={cn(
-                      { 'font-bold': !polyInfo.isTransparent },
-                      { italic: polyInfo.isTransparent },
+                      { 'font-bold': !row.isTransparent && !row.isMember },
+                      { italic: row.isTransparent },
+                      { 'pl-3': row.isMember },
                       { 'w-20': !props.settings.popup.followMouse },
                     )}
-                    style={{
-                      color: polyInfo.isTransparent
-                        ? '#4b5563'
-                        : getFillColor(polyInfo.poly.layer?.paint as FillPaint),
-                    }}
+                    style={{ color: row.isTransparent ? '#4b5563' : row.color }}
                   >
-                    {polyInfo.poly.source
-                      ? `${polyInfo.poly.source.replace(/_[A-Z]+$/, '')} [${(SECTOR_AREA_MAP.get(polyInfo.poly.source.replace(/_[A-Z]+$/, '')) ?? '').replace('Area ', '')}]`
-                      : ''}
+                    {row.isMember ? `↳ ${row.label}` : row.label}
                   </td>
-                  <td class="font-mono w-12 text-center ml-3">
-                    {polyInfo.poly.properties?.minAlt === 0
-                      ? 'SFC'
-                      : polyInfo.poly.properties?.minAlt.toString().padStart(3, '0')}
-                  </td>
-                  <td class="font-mono w-12 text-center">
-                    {polyInfo.poly.properties?.maxAlt === 999
-                      ? 'UNL'
-                      : polyInfo.poly.properties?.maxAlt.toString().padStart(3, '0')}
-                  </td>
+                  <td class="font-mono w-12 text-center ml-3">{formatMinAlt(row.minAlt)}</td>
+                  <td class="font-mono w-12 text-center">{formatMaxAlt(row.maxAlt)}</td>
                 </tr>
               )}
             </For>

@@ -52,7 +52,13 @@ export const SettingsDialog: Component<SettingsProps> = (props) => {
             </label>
           </div>
         </Show>
-        {/*Stuff here*/}
+        <div class="flex items-center">
+          <Checkbox
+            checked={props.settings.popup.expandCombinedSectors ?? false}
+            onChange={(val: boolean) => props.setSettings('popup', 'expandCombinedSectors', val)}
+          ></Checkbox>
+          <label class="ml-1.5">Popup: show the sectors inside combined center sectors</label>
+        </div>
       </DialogContent>
     </Dialog>
   );

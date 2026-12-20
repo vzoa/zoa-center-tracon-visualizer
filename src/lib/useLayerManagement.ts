@@ -1,5 +1,5 @@
 import { createStore, produce } from 'solid-js/store';
-import { createEffect, createMemo } from 'solid-js';
+import { Accessor, createEffect, createMemo } from 'solid-js';
 import {
   AppDisplayState,
   CenterAirspaceDisplayState,
@@ -33,6 +33,8 @@ export function useLayerManagement(
   displayType: 'center' | 'tracon',
   displayStateStore: AppDisplayState,
   allPolys?: TraconPolyDefinition[],
+  // Center only: combined sectors (parents included) mapped to their parent.
+  centerOwners?: Accessor<ReadonlyMap<string, string>>,
 ) {
   // Create the appropriate initial layers based on type
   const createInitialLayers = (): GeojsonLayer[] => {
@@ -96,7 +98,7 @@ export function useLayerManagement(
   createEffect(() => {
     if (displayType === 'center') {
       const states = centerDisplayStates();
-      updateCenterLayers(states);
+      updateCenterLayers(states, centerOwners?.() ?? new Map());
     } else {
       const states = areaDisplayStates();
       updateTraconLayers(states);
@@ -104,10 +106,16 @@ export function useLayerManagement(
   });
 
   // Update Center layers
-  const updateCenterLayers = (states: CenterAirspaceDisplayState[]) => {
-    const displayFlat = states.flatMap((area) => area.sectors);
-    const displayMap = new Map();
-    displayFlat.forEach((s) => displayMap.set(s.name, s));
+  const updateCenterLayers = (states: CenterAirspaceDisplayState[], owners: ReadonlyMap<string, string>) => {
+    const sectorsByName = new Map(states.flatMap((area) => area.sectors).map((s) => [s.name, s]));
+
+    // A combined sector draws in its parent's color and follows the parent's visibility.
+    // Read into plain values here so the effect tracks every sector it depends on.
+    const displayMap = new Map<string, { color: string; isDisplayed: boolean }>();
+    sectorsByName.forEach((sector, name) => {
+      const owner = sectorsByName.get(owners.get(name) ?? name) ?? sector;
+      displayMap.set(name, { color: owner.color, isDisplayed: owner.isDisplayed });
+    });
 
     logIfDev('Updating center layers', displayMap);
 

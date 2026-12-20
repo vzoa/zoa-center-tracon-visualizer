@@ -1,6 +1,7 @@
 import {
   AppDisplayState,
   CenterAirspaceDisplayState,
+  CenterCombination,
   CenterAreaDefinition,
   TRACON_AIRSPACE_CONFIGS,
   TraconAirspaceConfig,
@@ -9,6 +10,7 @@ import {
   TraconAirportConfig,
   TraconPolyDefinition,
 } from '~/lib/types';
+import { sanitizeCombinations } from '~/lib/centerCombinations';
 
 /**
  * Compact representation of sector state for URL encoding.
@@ -19,6 +21,7 @@ import {
  * - t: { areaIdx: { sectorIdx: [displayed, color?] } } - tracon sectors
  * - tc: { areaIdx: configString } - tracon area selectedConfigs (only non-defaults)
  * - bc, sc, oc, jc: top-level configs (only if different from defaults)
+ * - cb: { parentSector: [memberSector, ...] } - combined center sectors, by sector name
  */
 interface CompactSectorState {
   c?: Record<number, Record<number, [number, string?]>>; // center
@@ -28,6 +31,7 @@ interface CompactSectorState {
   sc?: string; // sfoConfig (only if not 'SFOW')
   oc?: string; // oakConfig (only if not 'OAKW')
   jc?: string; // sjcConfig (only if not 'SJCW')
+  cb?: Record<string, string[]>; // combined center sectors (only if any)
 }
 
 /**
@@ -121,6 +125,15 @@ function isValidSectorMap(obj: unknown): boolean {
 }
 
 /**
+ * Validate the structure of a combined-sectors map from URL state.
+ * Expected: { sectorName: [sectorName, ...] }. Sector names are checked later by sanitizeCombinations.
+ */
+function isValidCombinationMap(obj: unknown): obj is Record<string, string[]> {
+  if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) return false;
+  return Object.values(obj).every((members) => Array.isArray(members) && members.every((m) => typeof m === 'string'));
+}
+
+/**
  * Validate the structure of a tracon config map from URL state.
  * Expected: { numericKey: configString }
  */
@@ -161,6 +174,7 @@ export function encodeStateToURL(
     oakConfig: TraconAirportConfig;
     sjcConfig: TraconAirportConfig;
   },
+  combinations: readonly CenterCombination[] = [],
 ): string {
   const compact: CompactSectorState = {};
 
@@ -230,6 +244,10 @@ export function encodeStateToURL(
     compact.jc = configs.sjcConfig;
   }
 
+  if (combinations.length > 0) {
+    compact.cb = Object.fromEntries(combinations.map((c) => [c.parent, [...c.children]]));
+  }
+
   // If nothing differs from defaults, return empty string
   if (Object.keys(compact).length === 0) {
     return '';
@@ -290,6 +308,12 @@ export function decodeStateFromURL(urlParam: string | null): CompactSectorState 
     if (parsed.oc !== undefined && typeof parsed.oc !== 'string') return null;
     if (parsed.jc !== undefined && typeof parsed.jc !== 'string') return null;
 
+    // A malformed combination map drops only the combinations, not the rest of the shared state.
+    if (parsed.cb !== undefined && !isValidCombinationMap(parsed.cb)) {
+      console.warn('Invalid combined sectors in URL state');
+      delete parsed.cb;
+    }
+
     return parsed as CompactSectorState;
   } catch (e) {
     console.warn('Failed to decode URL state:', e);
@@ -322,6 +346,15 @@ export function getURLConfigState(urlState: CompactSectorState | null): URLConfi
   }
 
   return result;
+}
+
+/**
+ * Combined center sectors from decoded URL state. A link without any shares no combinations.
+ */
+export function getURLCombinations(urlState: CompactSectorState): CenterCombination[] {
+  return sanitizeCombinations(
+    Object.entries(urlState.cb ?? {}).map(([parent, children]) => ({ parent, children })),
+  );
 }
 
 /**

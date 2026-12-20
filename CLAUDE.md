@@ -24,7 +24,7 @@ SolidJS app visualizing Oakland Center (ZOA) and NorCal TRACON airspace on a Map
 
 The map has four independent feature families, each with its own state tree. Polygons render through their own components; procedures, routes, and standalone fixes all flow through the unified `components/AviationOverlayLayers.tsx` (single z-order anchor `aviation-zorder-anchor`, single set of fix-source mounts). The four families share the same Mapbox instance but don't interact with each other's state.
 
-1. **Static airspace polygons** (Center sectors + TRACON areas). Polygon definitions and colors are in `lib/config.ts`; display state (which sectors are visible, per-sector color, per-area selected config) is persisted to localStorage and optionally overridden by URL state for shareable links. Rendered by `GeojsonPolySources` + `GeojsonPolyLayers`. Supports a **2D/3D toggle** (session-only, not persisted): 2D mode renders flat `fill` + `line` layers (default, top-down); 3D mode renders `fill-extrusion` layers using each polygon feature's `minAlt`/`maxAlt` properties (in 100s of feet) to set extrusion base/height, with altitude scaled by `ALTITUDE_SCALE` in `lib/defaults.ts` and `maxAlt: 999` (unlimited) capped at `MAX_ALT_VALUE` (FL600). Toggling also adjusts viewport pitch/bearing. The altitude info popup (`InfoPopup`) only shows in 2D mode — `altitudeHover` early-returns in 3D since stacked extrusions made the readout confusing.
+1. **Static airspace polygons** (Center sectors + TRACON areas). Polygon definitions and colors are in `lib/config.ts`; display state (which sectors are visible, per-sector color, per-area selected config) is persisted to localStorage and optionally overridden by URL state for shareable links. Center sectors can additionally be combined under a parent sector (see "Combined center sectors" below). Rendered by `GeojsonPolySources` + `GeojsonPolyLayers`. Supports a **2D/3D toggle** (session-only, not persisted): 2D mode renders flat `fill` + `line` layers (default, top-down); 3D mode renders `fill-extrusion` layers using each polygon feature's `minAlt`/`maxAlt` properties (in 100s of feet) to set extrusion base/height, with altitude scaled by `ALTITUDE_SCALE` in `lib/defaults.ts` and `maxAlt: 999` (unlimited) capped at `MAX_ALT_VALUE` (FL600). Toggling also adjusts viewport pitch/bearing. The altitude info popup (`InfoPopup`) only shows in 2D mode — `altitudeHover` early-returns in 3D since stacked extrusions made the readout confusing.
 
 2. **Airport procedures** (SIDs, STARs, APPs). Fetched live from the Nav Data service when a user adds an airport. Not persisted — session-only. Rendered through `AviationOverlayLayers` as `Overlay` records. See "Procedures pipeline" below.
 
@@ -48,6 +48,16 @@ AppDisplayState
     name, selectedConfig, sectors[]
       name, isDisplayed, color
 ```
+
+### Combined center sectors
+
+Center sectors can be combined onto one controller: a `CenterCombination { parent, children[] }` (`lib/types.ts`) says the parent works its own airspace plus every child. One level only; each sector belongs to at most one combination. Logic lives in `lib/centerCombinations.ts` (pure helpers: `buildOwnerMap`, `sanitizeCombinations`, `addCombination`/`addMember`/`removeMember`/`removeCombination`, `mergeAltitudeBands`), UI in `components/CenterCombinePanel.tsx` (non-modal panel over the map's left edge, opened from the "Combine sectors" button in the Center tab).
+
+- **State**: a separate `centerCombinations` signal persisted under its own localStorage key — NOT inside `AppDisplayState`, so per-sector color/visibility are never mutated and splitting a combination restores them. Sanitized on load (unknown sectors, duplicates, nesting dropped; first claim wins).
+- **Color/visibility**: a combination uses the parent sector's existing `color` and `isDisplayed`. `App.tsx` derives `centerOwners` (sector → parent, parents included); `useLayerManagement`'s center path reads each sector's effective color/visibility through it. The Center list locks members' checkbox/color (shows `→ 16`) and marks parents (`+7`); area check-all skips members.
+- **Panel edits**: adding a member of another combination moves it; adding another combination's *parent* absorbs that parent and all its members (its combination is dissolved). Creating a combination auto-checks the parent so it shows on the map.
+- **Popup** (`lib/popupRows.ts` `buildPopupRows`): hovered polygons of one combination collapse into one row per continuous altitude band, labelled with the parent. Bands merge when they overlap or meet at the 10 step (`ALTITUDE_BAND_STEP`: stacked sectors meet at 80/90, 190/200, 230/240, 270/280, 290/300). Non-contiguous bands stay separate rows. The `popup.expandCombinedSectors` setting lists each band's member polygons as indented rows under it.
+- **URL**: compact key `cb: { "16": ["10","11",…] }` keyed by sector name. A share link replaces the stored combinations (a link without `cb` clears them, matching how sectors reset to defaults). A malformed `cb` is dropped without discarding the rest of the link.
 
 ### Procedures pipeline
 

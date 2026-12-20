@@ -24,5 +24,6 @@ export const DEFAULT_SETTINGS: Settings = {
     showUncheckedSectors: false,
     uncheckedSectorsInVisibleSectorsOnly: false,
     followMouse: true,
+    expandCombinedSectors: false,
   },
 };

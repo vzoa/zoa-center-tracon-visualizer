@@ -20,23 +20,14 @@ const getUniqueLayers = (features: GeoJSONFeature[]) => {
     if (feature.layer === undefined) {
       continue;
     }
-    const id = feature.layer.id + feature.properties?.minAlt;
+    // The same polygon can come back once per tile it spans; one sector's distinct polygons differ in altitude.
+    const id = `${feature.layer.id}|${feature.properties?.minAlt}|${feature.properties?.maxAlt}`;
     if (!uniqueIds.has(id)) {
       uniqueIds.add(id);
       uniqueFeatures.push(feature);
     }
   }
   return uniqueFeatures;
-};
-
-const comparePolyAlts = (p1: mapboxgl.MapboxGeoJSONFeature, p2: mapboxgl.MapboxGeoJSONFeature) => {
-  if (typeof p1.properties?.minAlt === 'undefined' && typeof p2.properties?.minAlt === 'undefined') return 0;
-  if (typeof p1.properties?.minAlt === 'undefined' && typeof p2.properties?.minAlt !== 'undefined') return -1;
-  if (typeof p1.properties?.minAlt !== 'undefined' && typeof p2.properties?.minAlt === 'undefined') return 1;
-  if (p1.properties?.minAlt == p2.properties?.minAlt) {
-    return p2.properties?.maxAlt - p1.properties?.maxAlt;
-  }
-  return p2.properties?.minAlt - p1.properties?.minAlt;
 };
 
 const getFillColor = (paint: FillPaint | null | undefined): string => {
@@ -61,4 +52,4 @@ const isTransparentFill = (paint: FillPaint | undefined | null): boolean => {
   return c.a === 0;
 };
 
-export { getUniqueLayers, comparePolyAlts, getFillColor, isTransparentFill, getGeojsonSources };
+export { getUniqueLayers, getFillColor, isTransparentFill, getGeojsonSources };
