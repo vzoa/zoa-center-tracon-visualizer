@@ -36,7 +36,7 @@ The map has four independent feature families, each with its own state tree. Pol
 
 - `createSignal` / `createStore` + `produce` for reactive state.
 - `@solid-primitives/storage`'s `makePersisted` for localStorage persistence (sectors, base maps, settings).
-- URL state (`lib/urlState.ts`) can override localStorage for sharing; procedures are NOT URL-encoded.
+- URL state (`lib/urlState.ts`) can override localStorage for sharing; procedures are NOT URL-encoded. The `?s=` param is applied once on load (and saved to localStorage), then removed from the address bar with `history.replaceState`, so reloads keep later edits.
 - Store updates use path-based syntax (`setStore('path', (item) => item.id === x, 'field', value)`) and `produce()` for complex mutations.
 
 Polygon display state is hierarchical:

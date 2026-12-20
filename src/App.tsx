@@ -67,6 +67,7 @@ import {
   getURLConfigState,
   getURLCombinations,
   DEFAULT_CONFIGS,
+  URL_STATE_PARAM,
 } from '~/lib/urlState';
 
 const EMPTY_FIX_FEATURES: FixFeature[] = [];
@@ -436,6 +437,14 @@ const App: Component = () => {
     urlConfigState.sjcConfig,
     'sjcConfig',
   );
+
+  // Everything a share link sets (sectors, configs, combinations) is now saved to localStorage.
+  // Drop `?s=` from the address bar so a reload keeps later edits instead of re-applying the link.
+  if (urlStateParam !== null) {
+    const url = new URL(window.location.href);
+    url.searchParams.delete(URL_STATE_PARAM);
+    history.replaceState(history.state, '', url);
+  }
 
   const sfoOptions = createMemo(() => {
     if (bayConfig() === 'SFOW') {
