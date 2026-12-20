@@ -38,14 +38,20 @@ export function useSectorState(_store: AppDisplayState, setStore: SetStoreFuncti
     );
   };
 
-  const toggleAllSectors = (displayType: 'center' | 'tracon', airspaceGroup: string, value: boolean) => {
+  const toggleAllSectors = (
+    displayType: 'center' | 'tracon',
+    airspaceGroup: string,
+    value: boolean,
+    // Sectors to leave alone, e.g. combined members whose visibility follows their parent.
+    skip?: ReadonlySet<string>,
+  ) => {
     const stateKey = displayType === 'center' ? 'centerDisplayStates' : 'areaDisplayStates';
 
     setStore(
       stateKey,
       (a) => a.name === airspaceGroup,
       'sectors',
-      (_s) => true,
+      (s) => !skip?.has(s.name),
       'isDisplayed',
       value,
     );

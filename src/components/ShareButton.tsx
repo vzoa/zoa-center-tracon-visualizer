@@ -3,6 +3,7 @@ import { Link, Check, X } from 'lucide-solid';
 import {
   AppDisplayState,
   CenterAreaDefinition,
+  CenterCombination,
   TraconAirspaceConfig,
   TraconAirportConfig,
   TraconPolyDefinition,
@@ -17,6 +18,7 @@ interface ShareButtonProps {
   sfoConfig: Accessor<TraconAirportConfig>;
   oakConfig: Accessor<TraconAirportConfig>;
   sjcConfig: Accessor<TraconAirportConfig>;
+  centerCombinations: Accessor<CenterCombination[]>;
 }
 
 export const ShareButton: Component<ShareButtonProps> = (props) => {
@@ -25,12 +27,18 @@ export const ShareButton: Component<ShareButtonProps> = (props) => {
 
   const handleCopy = async () => {
     try {
-      const encoded = encodeStateToURL(props.store, props.centerDefaults, props.traconDefaults, {
-        bayConfig: props.bayConfig(),
-        sfoConfig: props.sfoConfig(),
-        oakConfig: props.oakConfig(),
-        sjcConfig: props.sjcConfig(),
-      });
+      const encoded = encodeStateToURL(
+        props.store,
+        props.centerDefaults,
+        props.traconDefaults,
+        {
+          bayConfig: props.bayConfig(),
+          sfoConfig: props.sfoConfig(),
+          oakConfig: props.oakConfig(),
+          sjcConfig: props.sjcConfig(),
+        },
+        props.centerCombinations(),
+      );
 
       const url = new URL(window.location.href);
       url.search = ''; // Clear existing params
@@ -60,7 +68,7 @@ export const ShareButton: Component<ShareButtonProps> = (props) => {
       onClick={handleCopy}
       class="flex items-center gap-1 h-8 px-3 text-sm font-medium rounded bg-slate-700 hover:bg-slate-600 text-white transition-colors cursor-pointer"
       classList={{ 'bg-red-600 hover:bg-red-500': error() }}
-      title="Copy shareable URL with current sector states and configs"
+      title="Copy shareable URL with current sector states, configs and combined sectors"
     >
       <Show when={error()}>
         <X class="w-4 h-4" />
