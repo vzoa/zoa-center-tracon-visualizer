@@ -52,6 +52,8 @@ import { TopMenuBar, OpenMenu } from '~/components/TopMenuBar';
 import { AviationOverlayLayers } from '~/components/AviationOverlayLayers';
 import { ShareButton } from '~/components/ShareButton';
 import { CenterCombinePanel } from '~/components/CenterCombinePanel';
+import { AltitudeViewLabels } from '~/components/AltitudeViewLabels';
+import { AltitudeView } from '~/lib/altitudeView';
 import { buildOwnerMap, sanitizeCombinations } from '~/lib/centerCombinations';
 import { Combine } from 'lucide-solid';
 import { cn } from '~/lib/utils';
@@ -216,6 +218,8 @@ const App: Component = () => {
   const [displayedFixes, setDisplayedFixes] = createSignal<DisplayedFix[]>([]);
   const [displayedRoute, setDisplayedRoute] = createSignal<Route | null>(null);
   const [is3D, setIs3D] = createSignal(false);
+  // Low/High show the checked low or high center sectors, labelled. Session-only, like 3D.
+  const [altitudeView, setAltitudeView] = createSignal<AltitudeView>('all');
 
   // Which north points up. Persisted because the viewport (bearing included) is persisted.
   // Only the camera rotates; overlay geometry is always in true coordinates.
@@ -227,6 +231,8 @@ const App: Component = () => {
 
   const setViewMode = (mode: '2d' | '3d') => {
     const newIs3D = mode === '3d';
+    // The Low/High labels are flat; 3D shows every altitude again.
+    if (newIs3D) setAltitudeView('all');
     setIs3D(newIs3D);
     setViewport((v) => ({
       ...v,
@@ -235,13 +241,19 @@ const App: Component = () => {
     }));
   };
 
+  const changeAltitudeView = (view: AltitudeView) => {
+    setAltitudeView(view);
+    if (view !== 'all' && is3D()) setViewMode('2d');
+  };
+
   const changeNorthReference = (north: NorthReference) => {
     setNorthReference(north);
     setViewport((v) => ({ ...v, bearing: northBearing() + (is3D() ? BEARING_3D_OFFSET : 0) }));
   };
 
   const altitudeHover = (evt: MapMouseEvent) => {
-    if (is3D()) {
+    // 3D stacks extrusions; Low/High already label every polygon.
+    if (is3D() || altitudeView() !== 'all') {
       setPopup('vis', false);
       return;
     }
@@ -586,7 +598,11 @@ const App: Component = () => {
             <div class="flex border-b border-slate-600 mb-2">
               <button
                 class={`px-4 py-2 font-medium ${activeTab() === 'tracon' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-slate-400 hover:text-slate-200'}`}
-                onClick={() => setActiveTab('tracon')}
+                onClick={() => {
+                  setActiveTab('tracon');
+                  // The Low/High control lives on the Center tab and Low/High hide TRACON areas.
+                  setAltitudeView('all');
+                }}
               >
                 TRACON
               </button>
@@ -786,7 +802,7 @@ const App: Component = () => {
         </div>
         <div>
           <Show when={activeTab() === 'center'}>
-            <div class="flex justify-center mb-2">
+            <div class="flex flex-col items-center gap-2 mb-2">
               <button
                 class={cn(
                   'flex items-center gap-1.5 h-8 px-3 text-sm font-medium rounded text-white transition-colors cursor-pointer',
@@ -801,6 +817,16 @@ const App: Component = () => {
                   <span class="text-xs text-slate-300">({centerCombinations().length})</span>
                 </Show>
               </button>
+              <SegmentedToggleButton
+                variant="sidebar"
+                options={[
+                  { value: 'all', label: 'All', description: 'all sectors' },
+                  { value: 'low', label: 'Low', description: 'low map: checked low sectors, labelled' },
+                  { value: 'high', label: 'High', description: 'high map: checked high sectors, labelled' },
+                ]}
+                value={altitudeView()}
+                onChange={changeAltitudeView}
+              />
             </div>
           </Show>
           <Footer />
@@ -837,6 +863,17 @@ const App: Component = () => {
           centerOwners={centerOwners}
           clearLeftPanel={combinePanelOpen()}
         />
+
+        <Show when={altitudeView() !== 'all'}>
+          <div
+            class={cn(
+              'absolute top-5 z-40 px-2 py-1 rounded border border-gray-400 bg-white/70 text-gray-800 text-sm font-bold tracking-widest select-none pointer-events-none',
+              combinePanelOpen() ? 'left-[372px]' : 'left-5',
+            )}
+          >
+            {altitudeView() === 'low' ? 'LOW' : 'HIGH'}
+          </div>
+        </Show>
 
         <Show when={combinePanelOpen()}>
           <CenterCombinePanel
@@ -884,9 +921,27 @@ const App: Component = () => {
           <BaseMaps persistedMapsState={persistedBaseMaps} mountedMapsState={mountedBaseMaps} />
           <BaseMapColorSync isDark={mapStyle().label === 'World Dark'} />
           <GeojsonPolySources sources={allSources} />
-          <GeojsonPolyLayers displayStateStore={allStore} type="tracon" allPolys={TRACON_POLY_DEFINITIONS} is3D={is3D} />
-          <GeojsonPolyLayers displayStateStore={allStore} type="center" is3D={is3D} centerOwners={centerOwners} />
+          <GeojsonPolyLayers
+            displayStateStore={allStore}
+            type="tracon"
+            allPolys={TRACON_POLY_DEFINITIONS}
+            is3D={is3D}
+            altitudeView={altitudeView}
+          />
+          <GeojsonPolyLayers
+            displayStateStore={allStore}
+            type="center"
+            is3D={is3D}
+            altitudeView={altitudeView}
+            centerOwners={centerOwners}
+          />
           <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
+          <AltitudeViewLabels
+            view={altitudeView}
+            store={allStore}
+            centerOwners={centerOwners}
+            isDark={mapStyle().label === 'World Dark'}
+          />
         </MapGL>
         </div>
       </div>

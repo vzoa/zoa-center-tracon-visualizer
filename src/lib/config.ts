@@ -218,31 +218,37 @@ const CENTER_AREA_NORTH_POLYS: CenterAreaDefinition = {
       sectorName: '29',
       defaultColor: '#e60049',
       polyUrl: sector29,
+      stratum: 'high',
     },
     {
       sectorName: '32',
       defaultColor: '#0bb4ff',
       polyUrl: sector32,
+      stratum: 'high',
     },
     {
       sectorName: '40',
       defaultColor: '#e6d800',
       polyUrl: sector40,
+      stratum: 'low',
     },
     {
       sectorName: '41',
       defaultColor: '#fd9a5c',
       polyUrl: sector41,
+      stratum: 'low',
     },
     {
       sectorName: '42',
       defaultColor: '#5100e6',
       polyUrl: sector42,
+      stratum: 'low',
     },
     {
       sectorName: '43',
       defaultColor: '#621065',
       polyUrl: sector43,
+      stratum: 'high',
     },
   ],
 };
@@ -254,31 +260,37 @@ const CENTER_AREA_EAST_POLYS: CenterAreaDefinition = {
       sectorName: '30',
       defaultColor: '#31754f',
       polyUrl: sector30,
+      stratum: 'high',
     },
     {
       sectorName: '33',
       defaultColor: '#674040',
       polyUrl: sector33,
+      stratum: 'high',
     },
     {
       sectorName: '34',
       defaultColor: '#1abdaa',
       polyUrl: sector34,
+      stratum: 'high',
     },
     {
       sectorName: '44',
       defaultColor: '#bca843',
       polyUrl: sector44,
+      stratum: 'low',
     },
     {
       sectorName: '45',
       defaultColor: '#a30707',
       polyUrl: sector45,
+      stratum: 'low',
     },
     {
       sectorName: '46',
       defaultColor: '#141955',
       polyUrl: sector46,
+      stratum: 'low',
     },
   ],
 };
@@ -290,11 +302,13 @@ const CENTER_PAC_NORTH_POLYS: CenterAreaDefinition = {
       sectorName: '31',
       defaultColor: '#7D7F7D',
       polyUrl: sector31,
+      stratum: 'high',
     },
     {
       sectorName: '36',
       defaultColor: '#FAD201',
       polyUrl: sector36,
+      stratum: 'high',
     },
   ],
 };
@@ -306,11 +320,13 @@ const CENTER_PAC_SOUTH_POLYS: CenterAreaDefinition = {
       sectorName: '14',
       defaultColor: '#721422',
       polyUrl: sector14,
+      stratum: 'high',
     },
     {
       sectorName: '35',
       defaultColor: '#2271B3',
       polyUrl: sector35,
+      stratum: 'low',
     },
   ],
 };
@@ -322,31 +338,37 @@ const CENTER_AREA_SOUTH_POLYS: CenterAreaDefinition = {
       sectorName: '10',
       defaultColor: '#317F43',
       polyUrl: sector10,
+      stratum: 'low',
     },
     {
       sectorName: '11',
       defaultColor: '#1D1E33',
       polyUrl: sector11,
+      stratum: 'high', // not in the facility list; assumed high
     },
     {
       sectorName: '13',
       defaultColor: '#e47070',
       polyUrl: sector13,
+      stratum: 'high', // not in the facility list; assumed high
     },
     {
       sectorName: '15',
       defaultColor: '#a35b01',
       polyUrl: sector15,
+      stratum: 'high', // not in the facility list; assumed high
     },
     {
       sectorName: '16',
       defaultColor: 'rgba(46,44,44,0.99)',
       polyUrl: sector16,
+      stratum: 'low',
     },
     {
       sectorName: '22',
       defaultColor: '#8ce142',
       polyUrl: sector22,
+      stratum: 'low',
     },
   ],
 };
