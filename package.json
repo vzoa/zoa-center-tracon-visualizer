@@ -17,6 +17,7 @@
   "devDependencies": {
     "@types/geojson": "^7946.0.16",
     "@types/node": "^24.19.4",
+    "@types/polylabel": "^2.0.0",
     "prettier": "^3.10.2",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
@@ -32,6 +33,8 @@
     "color-string": "^2.1.4",
     "lucide-solid": "^1.89.0",
     "mapbox-gl": "^3.36.1",
+    "polygon-clipping": "^0.15.7",
+    "polylabel": "^2.1.0",
     "solid-js": "^1.9.20",
     "solid-map-gl": "^1.13.0",
     "tailwind-merge": "^3.7.3",

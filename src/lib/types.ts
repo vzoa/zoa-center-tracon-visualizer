@@ -62,10 +62,14 @@ export interface AppDisplayState {
 ///////////////////////////////////////////////////
 // Center interfaces
 ///////////////////////////////////////////////////
+/** Which Low/High map a center sector belongs to (facility designation, not derived from altitudes). */
+export type CenterStratum = 'low' | 'high' | 'both';
+
 export interface CenterSectorDefinition {
   sectorName: string;
   defaultColor: string;
   polyUrl: string;
+  stratum: CenterStratum;
 }
 
 export interface CenterAreaDefinition {

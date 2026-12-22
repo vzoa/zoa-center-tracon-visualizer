@@ -3,6 +3,7 @@ import { PopupState, Settings } from '~/lib/types';
 import { buildPopupRows } from '~/lib/popupRows';
 import { createMousePosition } from '@solid-primitives/mouse';
 import { cn } from '~/lib/utils';
+import { formatMaxAlt, formatMinAlt } from '~/lib/altitudeView';
 
 interface InfoPopupProps {
   popupState: PopupState;
@@ -11,9 +12,6 @@ interface InfoPopupProps {
   /** Move the pinned (non-follow-mouse) popup right, clear of a panel docked on the map's left edge. */
   clearLeftPanel?: boolean;
 }
-
-const formatMinAlt = (alt: number) => (alt === 0 ? 'SFC' : alt.toString().padStart(3, '0'));
-const formatMaxAlt = (alt: number) => (alt === 999 ? 'UNL' : alt.toString().padStart(3, '0'));
 
 export const InfoPopup: Component<InfoPopupProps> = (props) => {
   const rows = createMemo(() =>

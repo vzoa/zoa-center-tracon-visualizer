@@ -59,6 +59,16 @@ Center sectors can be combined onto one controller: a `CenterCombination { paren
 - **Popup** (`lib/popupRows.ts` `buildPopupRows`): hovered polygons of one combination collapse into one row per continuous altitude band, labelled with the parent. Bands merge when they overlap or meet at the 10 step (`ALTITUDE_BAND_STEP`: stacked sectors meet at 80/90, 190/200, 230/240, 270/280, 290/300). Non-contiguous bands stay separate rows. The `popup.expandCombinedSectors` setting lists each band's member polygons as indented rows under it.
 - **URL**: compact key `cb: { "16": ["10","11",…] }` keyed by sector name. A share link replaces the stored combinations (a link without `cb` clears them, matching how sectors reset to defaults). A malformed `cb` is dropped without discarding the rest of the link.
 
+### Altitude view (All | Low | High)
+
+A three-way `SegmentedToggleButton` (`variant="sidebar"`) under the "Combine sectors" button on the Center tab switches the map between all sectors and the low or high center sectors, labelled for sharing (replaces hand-made low/high images). Logic in `lib/altitudeView.ts` (pure), shapes loaded by `lib/centerPolygons.ts`, labels drawn by `components/AltitudeViewLabels.tsx`. State: `altitudeView` signal in `App.tsx`, session-only (not persisted, not in the share link).
+
+- **Rule**: per sector, a facility designation — NOT derived from altitudes. Each `CenterSectorDefinition` in `lib/config.ts` has `stratum: 'low' | 'high' | 'both'`; `isSectorInView` reads it. A sector's map is decided by the sector itself, not its combination parent (a high member of a low parent's combination is on the High map, labelled with the parent). Every polygon of a sector shows on its map, shelves included (45's 240–290 shelf is on Low).
+- **Polygons**: `GeojsonPolyLayers` hides center `_line`/`_fill` layers whose sector isn't on the view's map. Only checked center sectors are shown (combined members follow their parent); unchecked sectors and all TRACON layers are hidden.
+- **Labels**: three lines — owner (parent if combined), top (`UNL` for 999), bottom (`SFC` for 0), zero-padded to three digits. Always the polygon's full limits. `buildAltitudeLabels` overlays the in-view polygons (`polygon-clipping`) into pieces covered by the same set of polygons, so stacked polygons share one label: per owner, bands merge with `mergeAltitudeBands` (40 SFC–080 + 41 090–230 under 41 → `230 / SFC`); different owners stack as separate blocks in one label, highest first (one Point feature per block, vertical `text-offset`). Each piece is labelled at its pole of inaccessibility (`polylabel`, computed in a cos(lat)-scaled projection); pieces with an inner radius under 1 NM are slivers from neighboring outlines that don't quite line up and are dropped. Text uses the owner's color darkened/lightened to ≥ 4.5:1 contrast against the outline, which is white on light maps and black on World Dark (`labelColors`).
+- **Label source**: mounted only while Low/High is on (so it sits above the polygon layers). The sector shapes are fetched the first time Low/High is picked; if that fails, the next Low/High pick tries again. `SyncData` sets the source data directly instead of through solid-map-gl's `Source` (which drops quick updates and throws when the data changes during a base map switch); after a style switch it re-applies the current data on the next `idle`.
+- **Interactions**: the hover popup is off in Low/High (`altitudeHover` early-returns, like 3D). Picking Low/High while in 3D switches to 2D *before* setting the view (`changeAltitudeView`): solid-map-gl's `Layer` ignores the `visible` it mounts with, so the 2D polygon layers must mount while all visible, and before the label layer so labels stay on top. Picking 3D resets to All. Switching to the TRACON tab resets to All (the control lives on the Center tab). A `LOW`/`HIGH` tag shows in the map's top-left corner (shifted right while the combine panel is open).
+
 ### Procedures pipeline
 
 Lives in `components/AirportProcedures.tsx` (sidebar UI), `components/AviationOverlayLayers.tsx` (shared map rendering), and `lib/procedureGeojson.ts` + `lib/overlay.ts` (shared geometry logic — `buildProcedureOverlays` produces `Overlay` records consumed by the renderer).
@@ -138,6 +148,8 @@ Procedure line colors are per-kind (`SID emerald #10b981`, `STAR amber #f59e0b`,
 - Layer ids matching `/^(sid|star|app|route)-(line-casing|arrow-casing)(-|$)/` get line color inverted (standalone fixes have no line layers, so they don't need this regex).
 
 A feedback-loop guard (`applying` flag) prevents `setPaintProperty` from re-triggering itself via `styledata`.
+
+The Low/High label layer (`altitude-view-labels`) deliberately does not end in `-text-layer`: its per-sector text and outline colors come from feature properties and must not be repainted black/white.
 
 ### Mapbox integration quirks
 

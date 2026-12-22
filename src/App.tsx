@@ -52,6 +52,8 @@ import { TopMenuBar, OpenMenu } from '~/components/TopMenuBar';
 import { AviationOverlayLayers } from '~/components/AviationOverlayLayers';
 import { ShareButton } from '~/components/ShareButton';
 import { CenterCombinePanel } from '~/components/CenterCombinePanel';
+import { AltitudeViewLabels } from '~/components/AltitudeViewLabels';
+import { AltitudeView } from '~/lib/altitudeView';
 import { buildOwnerMap, sanitizeCombinations } from '~/lib/centerCombinations';
 import { Combine } from 'lucide-solid';
 import { cn } from '~/lib/utils';
@@ -61,11 +63,7 @@ import { procedureKey } from '~/lib/procedureGeojson';
 import { buildProcedureOverlays, buildRouteOverlay, filterProcedureForRoute, Overlay } from '~/lib/overlay';
 import { DisplayedFix, FixCandidate } from '~/lib/fixesTypes';
 import { FixFeature } from '~/lib/mapGeometry';
-import {
-  latLonTokenToFix,
-  parseFixRadialDistance,
-  resolveFixAllCandidates,
-} from '~/lib/routeResolver';
+import { latLonTokenToFix, parseFixRadialDistance, resolveFixAllCandidates } from '~/lib/routeResolver';
 import { FRD_RE } from '~/lib/routeParser';
 import { runIfDev } from '~/lib/dev';
 import {
@@ -216,6 +214,8 @@ const App: Component = () => {
   const [displayedFixes, setDisplayedFixes] = createSignal<DisplayedFix[]>([]);
   const [displayedRoute, setDisplayedRoute] = createSignal<Route | null>(null);
   const [is3D, setIs3D] = createSignal(false);
+  // Low/High show the checked low or high center sectors, labelled. Session-only, like 3D.
+  const [altitudeView, setAltitudeView] = createSignal<AltitudeView>('all');
 
   // Which north points up. Persisted because the viewport (bearing included) is persisted.
   // Only the camera rotates; overlay geometry is always in true coordinates.
@@ -227,6 +227,8 @@ const App: Component = () => {
 
   const setViewMode = (mode: '2d' | '3d') => {
     const newIs3D = mode === '3d';
+    // The Low/High labels are flat; 3D shows every altitude again.
+    if (newIs3D) setAltitudeView('all');
     setIs3D(newIs3D);
     setViewport((v) => ({
       ...v,
@@ -235,13 +237,19 @@ const App: Component = () => {
     }));
   };
 
+  const changeAltitudeView = (view: AltitudeView) => {
+    if (view !== 'all' && is3D()) setViewMode('2d');
+    setAltitudeView(view);
+  };
+
   const changeNorthReference = (north: NorthReference) => {
     setNorthReference(north);
     setViewport((v) => ({ ...v, bearing: northBearing() + (is3D() ? BEARING_3D_OFFSET : 0) }));
   };
 
   const altitudeHover = (evt: MapMouseEvent) => {
-    if (is3D()) {
+    // 3D stacks extrusions; Low/High already label every polygon.
+    if (is3D() || altitudeView() !== 'all') {
       setPopup('vis', false);
       return;
     }
@@ -324,10 +332,8 @@ const App: Component = () => {
       runIfDev(() => console.log('[route] resolved', route));
 
       const entries: RouteProcedureEntry[] = [];
-      if (route.sidProcedure)
-        entries.push({ procedure: route.sidProcedure, transition: route.sidTransition });
-      if (route.starProcedure)
-        entries.push({ procedure: route.starProcedure, transition: route.starTransition });
+      if (route.sidProcedure) entries.push({ procedure: route.sidProcedure, transition: route.sidTransition });
+      if (route.starProcedure) entries.push({ procedure: route.starProcedure, transition: route.starTransition });
 
       // Zap previous route state before applying the new one to force the fix
       // sources to unmount and remount; setData alone doesn't reliably refresh
@@ -586,7 +592,11 @@ const App: Component = () => {
             <div class="flex border-b border-slate-600 mb-2">
               <button
                 class={`px-4 py-2 font-medium ${activeTab() === 'tracon' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-slate-400 hover:text-slate-200'}`}
-                onClick={() => setActiveTab('tracon')}
+                onClick={() => {
+                  setActiveTab('tracon');
+                  // The Low/High control lives on the Center tab and Low/High hide TRACON areas.
+                  setAltitudeView('all');
+                }}
               >
                 TRACON
               </button>
@@ -786,7 +796,7 @@ const App: Component = () => {
         </div>
         <div>
           <Show when={activeTab() === 'center'}>
-            <div class="flex justify-center mb-2">
+            <div class="flex flex-col items-center gap-2 mb-2">
               <button
                 class={cn(
                   'flex items-center gap-1.5 h-8 px-3 text-sm font-medium rounded text-white transition-colors cursor-pointer',
@@ -801,6 +811,16 @@ const App: Component = () => {
                   <span class="text-xs text-slate-300">({centerCombinations().length})</span>
                 </Show>
               </button>
+              <SegmentedToggleButton
+                variant="sidebar"
+                options={[
+                  { value: 'all', label: 'All', description: 'all sectors' },
+                  { value: 'low', label: 'Low', description: 'low map: checked low sectors, labelled' },
+                  { value: 'high', label: 'High', description: 'high map: checked high sectors, labelled' },
+                ]}
+                value={altitudeView()}
+                onChange={changeAltitudeView}
+              />
             </div>
           </Show>
           <Footer />
@@ -831,66 +851,94 @@ const App: Component = () => {
           />
         </TopMenuBar>
         <div class="grow relative">
-        <InfoPopup
-          popupState={popup}
-          settings={settings}
-          centerOwners={centerOwners}
-          clearLeftPanel={combinePanelOpen()}
-        />
-
-        <Show when={combinePanelOpen()}>
-          <CenterCombinePanel
-            combinations={centerCombinations}
-            setCombinations={(next) => setCenterCombinations(next)}
-            store={allStore}
-            setStore={setAllStore}
-            onClose={() => setCombinePanelOpen(false)}
+          <InfoPopup
+            popupState={popup}
+            settings={settings}
+            centerOwners={centerOwners}
+            clearLeftPanel={combinePanelOpen()}
           />
-        </Show>
 
-        <div class="absolute top-5 right-5 z-50 flex space-x-2">
-          <MapReset viewport={viewport()} setViewport={setViewport} defaultViewport={defaultViewport()} />
-          <SegmentedToggleButton
-            options={[
-              { value: 'true', label: 'True N', description: 'true north up' },
-              { value: 'magnetic', label: 'Mag N', description: `magnetic north up (${MAGNETIC_VARIATION_DEG}°E)` },
-            ]}
-            value={northReference()}
-            onChange={changeNorthReference}
-          />
-          <SegmentedToggleButton
-            options={[
-              { value: '2d', label: '2D', description: '2D view (flat, top-down)' },
-              { value: '3d', label: '3D', description: '3D view (sectors extruded by altitude)' },
-            ]}
-            value={is3D() ? '3d' : '2d'}
-            onChange={setViewMode}
-          />
-        </div>
+          <Show when={altitudeView() !== 'all'}>
+            <div
+              class={cn(
+                'absolute top-5 z-40 px-2 py-1 rounded border border-gray-400 bg-white/70 text-gray-800 text-sm font-bold tracking-widest select-none pointer-events-none',
+                combinePanelOpen() ? 'left-[372px]' : 'left-5',
+              )}
+            >
+              {altitudeView() === 'low' ? 'LOW' : 'HIGH'}
+            </div>
+          </Show>
 
-        <MapGL
-          options={{
-            accessToken: import.meta.env.VITE_MAPBOX_KEY,
-            style: mapStyle().value,
-          }}
-          viewport={viewport()}
-          onViewportChange={setViewport}
-          class="h-full w-full"
-          debug={!!DEV}
-          onMouseMove={altitudeHover}
-          cursorStyle={cursor()}
-        >
-          <StyleSwitchFix />
-          <BaseMaps persistedMapsState={persistedBaseMaps} mountedMapsState={mountedBaseMaps} />
-          <BaseMapColorSync isDark={mapStyle().label === 'World Dark'} />
-          <GeojsonPolySources sources={allSources} />
-          <GeojsonPolyLayers displayStateStore={allStore} type="tracon" allPolys={TRACON_POLY_DEFINITIONS} is3D={is3D} />
-          <GeojsonPolyLayers displayStateStore={allStore} type="center" is3D={is3D} centerOwners={centerOwners} />
-          <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
-        </MapGL>
+          <Show when={combinePanelOpen()}>
+            <CenterCombinePanel
+              combinations={centerCombinations}
+              setCombinations={(next) => setCenterCombinations(next)}
+              store={allStore}
+              setStore={setAllStore}
+              onClose={() => setCombinePanelOpen(false)}
+            />
+          </Show>
+
+          <div class="absolute top-5 right-5 z-50 flex space-x-2">
+            <MapReset viewport={viewport()} setViewport={setViewport} defaultViewport={defaultViewport()} />
+            <SegmentedToggleButton
+              options={[
+                { value: 'true', label: 'True N', description: 'true north up' },
+                { value: 'magnetic', label: 'Mag N', description: `magnetic north up (${MAGNETIC_VARIATION_DEG}°E)` },
+              ]}
+              value={northReference()}
+              onChange={changeNorthReference}
+            />
+            <SegmentedToggleButton
+              options={[
+                { value: '2d', label: '2D', description: '2D view (flat, top-down)' },
+                { value: '3d', label: '3D', description: '3D view (sectors extruded by altitude)' },
+              ]}
+              value={is3D() ? '3d' : '2d'}
+              onChange={setViewMode}
+            />
+          </div>
+
+          <MapGL
+            options={{
+              accessToken: import.meta.env.VITE_MAPBOX_KEY,
+              style: mapStyle().value,
+            }}
+            viewport={viewport()}
+            onViewportChange={setViewport}
+            class="h-full w-full"
+            debug={!!DEV}
+            onMouseMove={altitudeHover}
+            cursorStyle={cursor()}
+          >
+            <StyleSwitchFix />
+            <BaseMaps persistedMapsState={persistedBaseMaps} mountedMapsState={mountedBaseMaps} />
+            <BaseMapColorSync isDark={mapStyle().label === 'World Dark'} />
+            <GeojsonPolySources sources={allSources} />
+            <GeojsonPolyLayers
+              displayStateStore={allStore}
+              type="tracon"
+              allPolys={TRACON_POLY_DEFINITIONS}
+              is3D={is3D}
+              altitudeView={altitudeView}
+            />
+            <GeojsonPolyLayers
+              displayStateStore={allStore}
+              type="center"
+              is3D={is3D}
+              altitudeView={altitudeView}
+              centerOwners={centerOwners}
+            />
+            <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
+            <AltitudeViewLabels
+              view={altitudeView}
+              store={allStore}
+              centerOwners={centerOwners}
+              isDark={mapStyle().label === 'World Dark'}
+            />
+          </MapGL>
         </div>
       </div>
-
     </div>
   );
 };

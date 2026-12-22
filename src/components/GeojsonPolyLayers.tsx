@@ -1,10 +1,11 @@
 import { AppDisplayState, TraconPolyDefinition } from '~/lib/types';
 import { Accessor, Component, For, Show } from 'solid-js';
 import { Layer } from 'solid-map-gl';
-import { useLayerManagement } from '~/lib/useLayerManagement';
+import { GeojsonLayer, useLayerManagement } from '~/lib/useLayerManagement';
 import { getFillExtrusionPaint, getFillPaint, getLinePaint } from '~/lib/utils';
+import { AltitudeView, isSectorInView } from '~/lib/altitudeView';
 
-type BaseProps = { displayStateStore: AppDisplayState; is3D: Accessor<boolean> };
+type BaseProps = { displayStateStore: AppDisplayState; is3D: Accessor<boolean>; altitudeView: Accessor<AltitudeView> };
 
 export const GeojsonPolyLayers: Component<
   | (BaseProps & { type: 'center'; centerOwners: Accessor<ReadonlyMap<string, string>> })
@@ -16,6 +17,13 @@ export const GeojsonPolyLayers: Component<
     props.type === 'tracon' ? props.allPolys : undefined,
     props.type === 'center' ? props.centerOwners : undefined,
   );
+
+  // Low/High show only the checked center sectors on that map: other center sectors and
+  // TRACON areas are hidden.
+  const shownInView = (layer: GeojsonLayer) => {
+    const view = props.altitudeView();
+    return view === 'all' || (layer.type === 'center' && layer.isDisplayedColor && isSectorInView(view, layer.name));
+  };
 
   return (
     <For each={layers}>
@@ -32,7 +40,7 @@ export const GeojsonPolyLayers: Component<
                   type: 'line',
                   paint: getLinePaint(layer.color, layer.isDisplayedColor),
                 }}
-                visible={isVisible(layer)}
+                visible={isVisible(layer) && shownInView(layer)}
               />
               <Layer
                 id={`${layerId}_fill`}
@@ -41,7 +49,7 @@ export const GeojsonPolyLayers: Component<
                   type: 'fill',
                   paint: getFillPaint(layer.color, layer.isDisplayedColor),
                 }}
-                visible={isVisible(layer)}
+                visible={isVisible(layer) && shownInView(layer)}
               />
             </Show>
             <Show when={props.is3D()}>
