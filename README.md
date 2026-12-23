@@ -17,6 +17,7 @@ This application combines the Oakland Center (ZOA) and TRACON airspace visualize
 - Airspace sector display with customizable colors
 - Configuration switching for different flow states (SFOW/SFOE, airport configs)
 - Shareable URLs - copy a link that restores your current sector and configuration state
+- Embeddable maps - a link that shows only a labelled Low, High or TRACON map, for use on a website
 - Persistent state saved to browser localStorage
 - SolidJS-powered interface with TailwindCSS styling
 
@@ -53,6 +54,18 @@ This creates a production-ready build in the `dist` directory.
 ```bash
 pnpm run serve
 ```
+
+## Embedding a map
+
+1. Set up the map: check sectors, combine them, and pick the map style, base maps and north reference.
+2. Select **Low** or **High** (Center tab) or **Altitudes** (TRACON tab) at the bottom of the sidebar.
+3. Click **Embed** in the top bar to copy the link, and use it in an iframe:
+
+```html
+<iframe src="https://<visualizer host>/?embed=high&amp;s=..." width="800" height="500" style="border: 0"></iframe>
+```
+
+The link shows only that map, without menus or buttons, zoomed to fit its sectors. It doesn't read or change the visitor's own saved settings. To turn an existing share link into an embed link, add `&embed=low`, `&embed=high` or `&embed=tracon`; it then uses the default map style and base maps.
 
 ## Technologies
 
