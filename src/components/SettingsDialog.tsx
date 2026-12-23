@@ -57,7 +57,7 @@ export const SettingsDialog: Component<SettingsProps> = (props) => {
             checked={props.settings.popup.expandCombinedSectors ?? false}
             onChange={(val: boolean) => props.setSettings('popup', 'expandCombinedSectors', val)}
           ></Checkbox>
-          <label class="ml-1.5">Popup: show the sectors inside combined center sectors</label>
+          <label class="ml-1.5">Popup: show the sectors inside combined sectors</label>
         </div>
       </DialogContent>
     </Dialog>

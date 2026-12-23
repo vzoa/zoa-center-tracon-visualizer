@@ -3,7 +3,7 @@ import { Link, Check, X } from 'lucide-solid';
 import {
   AppDisplayState,
   CenterAreaDefinition,
-  CenterCombination,
+  SectorCombination,
   TraconAirspaceConfig,
   TraconAirportConfig,
   TraconPolyDefinition,
@@ -18,7 +18,8 @@ interface ShareButtonProps {
   sfoConfig: Accessor<TraconAirportConfig>;
   oakConfig: Accessor<TraconAirportConfig>;
   sjcConfig: Accessor<TraconAirportConfig>;
-  centerCombinations: Accessor<CenterCombination[]>;
+  centerCombinations: Accessor<SectorCombination[]>;
+  traconCombinations: Accessor<SectorCombination[]>;
 }
 
 export const ShareButton: Component<ShareButtonProps> = (props) => {
@@ -37,7 +38,7 @@ export const ShareButton: Component<ShareButtonProps> = (props) => {
           oakConfig: props.oakConfig(),
           sjcConfig: props.sjcConfig(),
         },
-        props.centerCombinations(),
+        { center: props.centerCombinations(), tracon: props.traconCombinations() },
       );
 
       const url = new URL(window.location.href);

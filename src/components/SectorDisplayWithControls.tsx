@@ -5,7 +5,7 @@ import { Select } from '@kobalte/core/select';
 import { SelectContent, SelectItem, SelectTrigger, SelectValue, Checkbox } from './ui-core';
 import { cn } from '~/lib/utils';
 import { useSectorState } from '~/lib/useSectorState';
-import { compareSectorNames } from '~/lib/centerCombinations';
+import { compareSectorNames } from '~/lib/sectorCombinations';
 
 interface SectorDisplayWithControlsProps {
   airspaceGroup: string | TraconAirspaceConfigDependentGroup;
@@ -16,8 +16,8 @@ interface SectorDisplayWithControlsProps {
   dependentOnConfig?: TraconAirspaceConfig;
   hideHeader?: boolean;
   hideConfigSelector?: boolean;
-  // Center only: combined sectors (parents included) mapped to their parent.
-  centerOwners?: Accessor<ReadonlyMap<string, string>>;
+  // Combined sectors of this facility (parents included) mapped to their parent.
+  owners?: Accessor<ReadonlyMap<string, string>>;
 }
 
 export const SectorDisplayWithControls: Component<SectorDisplayWithControlsProps> = (props) => {
@@ -42,15 +42,17 @@ export const SectorDisplayWithControls: Component<SectorDisplayWithControlsProps
 
   // Combined members follow their parent, so their own checkbox and color are locked.
   const parentOf = (sectorName: string): string | undefined => {
-    const owner = props.centerOwners?.().get(sectorName);
+    const owner = props.owners?.().get(sectorName);
     return owner !== undefined && owner !== sectorName ? owner : undefined;
   };
   const membersOf = (sectorName: string): string[] =>
-    [...(props.centerOwners?.() ?? new Map<string, string>())]
+    [...(props.owners?.() ?? new Map<string, string>())]
       .filter(([sector, owner]) => owner === sectorName && sector !== sectorName)
       .map(([sector]) => sector);
-  const centerSector = (sectorName: string) =>
-    props.store.centerDisplayStates.flatMap((a) => a.sectors).find((s) => s.name === sectorName);
+  const sectorDisplay = (sectorName: string) =>
+    (isCenter ? props.store.centerDisplayStates : props.store.areaDisplayStates)
+      .flatMap((a) => a.sectors)
+      .find((s) => s.name === sectorName);
 
   const combinedMembers = createMemo(
     () => new Set((sectors() ?? []).filter((s) => parentOf(s.name) !== undefined).map((s) => s.name)),
@@ -198,7 +200,7 @@ export const SectorDisplayWithControls: Component<SectorDisplayWithControlsProps
               const parent = () => parentOf(sector.name);
               const members = () => membersOf(sector.name);
               // A combined member shows its parent's visibility and color.
-              const shown = () => (parent() !== undefined ? centerSector(parent()!) ?? sector : sector);
+              const shown = () => (parent() !== undefined ? (sectorDisplay(parent()!) ?? sector) : sector);
               return (
                 <div class="flex justify-between items-center">
                   <div class="flex items-center">

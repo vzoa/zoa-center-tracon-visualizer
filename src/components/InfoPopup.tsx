@@ -8,18 +8,15 @@ import { formatMaxAlt, formatMinAlt } from '~/lib/altitudeView';
 interface InfoPopupProps {
   popupState: PopupState;
   settings: Settings;
-  centerOwners: Accessor<ReadonlyMap<string, string>>;
+  // Combined center and TRACON sectors (parents included) mapped to their parent.
+  owners: Accessor<ReadonlyMap<string, string>>;
   /** Move the pinned (non-follow-mouse) popup right, clear of a panel docked on the map's left edge. */
   clearLeftPanel?: boolean;
 }
 
 export const InfoPopup: Component<InfoPopupProps> = (props) => {
   const rows = createMemo(() =>
-    buildPopupRows(
-      props.popupState.hoveredPolys,
-      props.centerOwners(),
-      props.settings.popup.expandCombinedSectors ?? false,
-    ),
+    buildPopupRows(props.popupState.hoveredPolys, props.owners(), props.settings.popup.expandCombinedSectors ?? false),
   );
   const pos = createMousePosition(window);
   const styleOffset = createMemo(() =>

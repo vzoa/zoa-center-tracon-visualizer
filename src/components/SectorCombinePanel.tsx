@@ -1,23 +1,19 @@
 import { Accessor, Component, createMemo, createSignal, For, Show } from 'solid-js';
 import { SetStoreFunction } from 'solid-js/store';
 import { Plus, Trash2, X } from 'lucide-solid';
-import { CENTER_POLY_DEFINITIONS } from '~/lib/config';
-import { AppDisplayState, CenterCombination } from '~/lib/types';
-import {
-  addCombination,
-  addMember,
-  buildOwnerMap,
-  CENTER_AREA_BY_SECTOR,
-  removeCombination,
-  removeMember,
-} from '~/lib/centerCombinations';
+import { CENTER_POLY_DEFINITIONS, SECTOR_AREA_MAP, TRACON_AREA_ORDER, TRACON_POLY_DEFINITIONS } from '~/lib/config';
+import { AppDisplayState, SectorCombination } from '~/lib/types';
+import { addCombination, addMember, buildOwnerMap, removeCombination, removeMember } from '~/lib/sectorCombinations';
 import { useSectorState } from '~/lib/useSectorState';
 import { Checkbox } from '~/components/ui-core';
 import { cn } from '~/lib/utils';
 
-interface CenterCombinePanelProps {
-  combinations: Accessor<CenterCombination[]>;
-  setCombinations: (next: CenterCombination[]) => void;
+type DisplayType = 'center' | 'tracon';
+
+interface SectorCombinePanelProps {
+  displayType: DisplayType;
+  combinations: Accessor<SectorCombination[]>;
+  setCombinations: (next: SectorCombination[]) => void;
   store: AppDisplayState;
   setStore: SetStoreFunction<AppDisplayState>;
   onClose: () => void;
@@ -25,7 +21,24 @@ interface CenterCombinePanelProps {
 
 const chipBase = 'flex items-center gap-1 h-7 min-w-11 px-2 rounded text-sm transition-colors';
 
-export const CenterCombinePanel: Component<CenterCombinePanelProps> = (props) => {
+const TITLES: Record<DisplayType, string> = {
+  center: 'Combined Center Sectors',
+  tracon: 'Combined TRACON Sectors',
+};
+
+/** Each facility's areas and their sectors, in sidebar order. */
+const AREAS: Record<DisplayType, { name: string; sectors: string[] }[]> = {
+  center: CENTER_POLY_DEFINITIONS.map((a) => ({ name: a.name, sectors: a.sectors.map((s) => s.sectorName) })),
+  tracon: TRACON_AREA_ORDER.flatMap((name) =>
+    TRACON_POLY_DEFINITIONS.filter((d) => d.name === name).map((d) => ({
+      name,
+      sectors: d.polys.sectorConfigs.map((s) => s.sectorName),
+    })),
+  ),
+};
+
+/** Non-modal panel over the map's left edge for combining one facility's sectors. */
+export const SectorCombinePanel: Component<SectorCombinePanelProps> = (props) => {
   const sectorState = useSectorState(props.store, props.setStore);
   const [selected, setSelected] = createSignal<string | null>(null);
   const [picking, setPicking] = createSignal(false);
@@ -40,8 +53,10 @@ export const CenterCombinePanel: Component<CenterCombinePanelProps> = (props) =>
   const isPicking = () => picking() || props.combinations().length === 0;
 
   const sectorDisplay = (name: string) =>
-    props.store.centerDisplayStates.flatMap((a) => a.sectors).find((s) => s.name === name);
-  const areaOf = (name: string) => CENTER_AREA_BY_SECTOR.get(name) ?? '';
+    (props.displayType === 'center' ? props.store.centerDisplayStates : props.store.areaDisplayStates)
+      .flatMap((a) => a.sectors)
+      .find((s) => s.name === name);
+  const areaOf = (name: string) => SECTOR_AREA_MAP.get(name) ?? '';
   const membersOf = (parent: string) => props.combinations().find((c) => c.parent === parent)?.children ?? [];
 
   const select = (parent: string) => {
@@ -52,7 +67,7 @@ export const CenterCombinePanel: Component<CenterCombinePanelProps> = (props) =>
   const startCombination = (parent: string) => {
     props.setCombinations(addCombination(props.combinations(), parent));
     // Show the new combined sector right away so assignments are visible on the map.
-    sectorState.toggleSectorDisplay('center', areaOf(parent), parent, true);
+    sectorState.toggleSectorDisplay(props.displayType, areaOf(parent), parent, true);
     select(parent);
   };
 
@@ -131,7 +146,7 @@ export const CenterCombinePanel: Component<CenterCombinePanelProps> = (props) =>
   return (
     <div class="absolute top-3 left-3 z-[45] w-[340px] max-h-[calc(100%-1.5rem)] flex flex-col bg-slate-800 rounded-lg shadow-2xl border border-slate-700 text-white">
       <div class="flex items-center justify-between px-4 py-3 border-b border-slate-700">
-        <h2 class="font-semibold">Combined Center Sectors</h2>
+        <h2 class="font-semibold">{TITLES[props.displayType]}</h2>
         <button class="text-slate-400 hover:text-white cursor-pointer" title="Close" onClick={props.onClose}>
           <X class="w-4 h-4" />
         </button>
@@ -198,7 +213,7 @@ export const CenterCombinePanel: Component<CenterCombinePanelProps> = (props) =>
                     title={`Color of combined sector ${c().parent}`}
                     value={sectorDisplay(c().parent)?.color}
                     onChange={(e) =>
-                      sectorState.updateSectorColor('center', areaOf(c().parent), c().parent, e.target.value)
+                      sectorState.updateSectorColor(props.displayType, areaOf(c().parent), c().parent, e.target.value)
                     }
                   />
                 </div>
@@ -214,7 +229,9 @@ export const CenterCombinePanel: Component<CenterCombinePanelProps> = (props) =>
               <Checkbox
                 label="Show on map"
                 checked={sectorDisplay(c().parent)?.isDisplayed ?? false}
-                onChange={(val: boolean) => sectorState.toggleSectorDisplay('center', areaOf(c().parent), c().parent, val)}
+                onChange={(val: boolean) =>
+                  sectorState.toggleSectorDisplay(props.displayType, areaOf(c().parent), c().parent, val)
+                }
               />
               <p class="text-xs text-slate-400">
                 {c().children.length > 0
@@ -225,12 +242,12 @@ export const CenterCombinePanel: Component<CenterCombinePanelProps> = (props) =>
           )}
         </Show>
 
-        <For each={CENTER_POLY_DEFINITIONS}>
+        <For each={AREAS[props.displayType]}>
           {(area) => (
             <div>
               <div class="text-xs uppercase tracking-wide text-slate-400 mb-1">{area.name}</div>
               <div class="flex flex-wrap gap-1.5">
-                <For each={area.sectors}>{(s) => <SectorChip sector={s.sectorName} />}</For>
+                <For each={area.sectors}>{(sector) => <SectorChip sector={sector} />}</For>
               </div>
             </div>
           )}

@@ -1,6 +1,6 @@
 import { GeoJSONFeature } from 'mapbox-gl';
 import { SECTOR_AREA_MAP } from '~/lib/config';
-import { compareSectorNames, mergeAltitudeBands } from '~/lib/centerCombinations';
+import { compareSectorNames, mergeAltitudeBands } from '~/lib/sectorCombinations';
 import { getFillColor, isTransparentFill } from '~/lib/geojson';
 import { FillPaint } from '~/lib/types';
 
@@ -46,11 +46,12 @@ const toHit = (feature: GeoJSONFeature): Hit => {
 /**
  * Turns the polygons under the pointer into popup rows. Sectors in a combination collapse into
  * one row per continuous altitude band, labelled with the parent; with `expandCombined`, each
- * band is followed by the member sectors that make it up.
+ * band is followed by the member sectors that make it up. `owners` maps the combined sectors
+ * of both facilities (center sectors are numbered and TRACON sectors named, so they can't clash).
  */
 export function buildPopupRows(
   features: readonly GeoJSONFeature[],
-  centerOwners: ReadonlyMap<string, string>,
+  owners: ReadonlyMap<string, string>,
   expandCombined: boolean,
 ): PopupRow[] {
   const groups: { row: PopupRow; members: PopupRow[] }[] = [];
@@ -58,7 +59,7 @@ export function buildPopupRows(
 
   for (const feature of features) {
     const hit = toHit(feature);
-    const owner = centerOwners.get(hit.sector);
+    const owner = owners.get(hit.sector);
     if (owner === undefined) {
       groups.push({
         row: { key: `${feature.layer?.id}:${hit.minAlt}:${hit.maxAlt}`, label: labelFor(hit.sector), ...hit, isMember: false },

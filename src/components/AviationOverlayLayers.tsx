@@ -2,6 +2,7 @@ import { Component, createMemo, For, Show } from 'solid-js';
 import { Layer, Source } from 'solid-map-gl';
 import { FixFeature, lineSegmentsToFeatures } from '~/lib/mapGeometry';
 import { aggregateOverlayFixFeatures, Overlay, OverlayKind } from '~/lib/overlay';
+import { ZOrderAnchor } from '~/components/ZOrderAnchor';
 
 interface AviationOverlayLayersProps {
   overlays: Overlay[];
@@ -19,7 +20,6 @@ const LINE_WIDTH = 3;
 const CASING_WIDTH = LINE_WIDTH + 2;
 const DASH_PATTERN: [number, number] = [4, 3];
 const ANCHOR_LAYER_ID = 'aviation-zorder-anchor';
-const EMPTY_FC = { type: 'FeatureCollection' as const, features: [] };
 
 export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (props) => {
   // Two fix sources (procedure vs route) instead of one: a single unified source
@@ -36,14 +36,9 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
 
   return (
     <>
-      {/* Invisible z-anchor: overlay line/arrow layers insert below this so
-          they sit under the fix text/points (which mount conditionally). */}
-      <Source id="aviation-zorder-anchor-source" source={{ type: 'geojson', data: EMPTY_FC }}>
-        <Layer
-          id={ANCHOR_LAYER_ID}
-          style={{ type: 'symbol', layout: { visibility: 'none' } }}
-        />
-      </Source>
+      {/* Overlay line/arrow layers insert below this so they sit under the fix
+          text/points (which mount conditionally). */}
+      <ZOrderAnchor id={ANCHOR_LAYER_ID} />
 
       <For each={props.overlays}>
         {(overlay) => {

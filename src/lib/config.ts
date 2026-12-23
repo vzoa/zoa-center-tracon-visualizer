@@ -3,6 +3,7 @@ import {
   BaseMap,
   MapStyle,
   ProcedureKind,
+  TraconAirspaceConfigDependentGroup,
   TraconAreaPolys,
   TraconPolyDefinition,
 } from '~/lib/types';
@@ -827,6 +828,21 @@ export const TRACON_POLY_DEFINITIONS: TraconPolyDefinition[] = [
   { name: 'Area C', polys: C_POLYS },
   { name: 'Area D', polys: D_POLYS },
   { name: 'RAPCON', polys: MIL_POLYS },
+];
+
+/**
+ * TRACON areas in the order the sidebar lists them. TRACON_POLY_DEFINITIONS keeps its own
+ * order because share links refer to areas by their position in it.
+ */
+export const TRACON_AREA_ORDER: TraconAirspaceConfigDependentGroup[] = [
+  'Area A',
+  'Area B',
+  'Area C',
+  'Area D',
+  'Area E CA',
+  'Area E NV',
+  'FAT',
+  'RAPCON',
 ];
 
 export const SECTOR_AREA_MAP = new Map<string, string>([

@@ -13,22 +13,26 @@ import {
 import { Layer, Source, useMapContext } from 'solid-map-gl';
 import type { GeoJSONSource } from 'mapbox-gl';
 import type { FeatureCollection, Point } from 'geojson';
-import { AppDisplayState } from '~/lib/types';
+import { AppDisplayState, TraconSectorDisplayState } from '~/lib/types';
 import {
   AltitudeLabelProperties,
   altitudeLabelFeatures,
   AltitudeView,
   buildAltitudeLabels,
-  CenterPolygon,
+  CENTER_LABEL_OPTIONS,
+  isCenterView,
   isSectorInView,
+  SectorPolygon,
+  TRACON_LABEL_OPTIONS,
 } from '~/lib/altitudeView';
-import { loadCenterPolygons } from '~/lib/centerPolygons';
+import { loadCenterPolygons, loadTraconPolygons } from '~/lib/sectorPolygons';
 
 interface AltitudeViewLabelsProps {
   view: Accessor<AltitudeView>;
   store: AppDisplayState;
-  // Combined sectors (parents included) mapped to their parent.
+  // Combined sectors of each facility (parents included) mapped to their parent.
   centerOwners: Accessor<ReadonlyMap<string, string>>;
+  traconOwners: Accessor<ReadonlyMap<string, string>>;
   /** Dark base map: labels get a black outline instead of a white one. */
   isDark: boolean;
 }
@@ -37,52 +41,98 @@ const SOURCE_ID = 'altitude-view-label-source';
 // Must not end in `-text-layer`: BaseMapColorSync would repaint the text black/white.
 const LAYER_ID = 'altitude-view-labels';
 
-const samePolygons = (a: CenterPolygon[], b: CenterPolygon[]) => a.length === b.length && a.every((p, i) => p === b[i]);
+// TRACON shelves are about ten times smaller than center sectors (a few zoom levels), and
+// often stack several owners, so their labels start smaller and grow later.
+const CENTER_TEXT_SIZE = ['interpolate', ['linear'], ['zoom'], 5, 12, 7, 15, 9, 18];
+const TRACON_TEXT_SIZE = ['interpolate', ['linear'], ['zoom'], 8, 10, 10, 13, 12, 16];
+
+const samePolygons = (a: SectorPolygon[], b: SectorPolygon[]) => a.length === b.length && a.every((p, i) => p === b[i]);
 
 /**
- * Low/High view labels: owner, top and bottom of each polygon of the displayed sectors on that
- * map, in the owner's color. Must be rendered inside <MapGL>, after the polygon layers.
+ * A facility's sector shapes, fetched the first time `wanted` turns true. After a failed
+ * fetch, the next time it turns true tries again. Undefined until loaded.
  */
-export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) => {
+function createShapes<T>(wanted: Accessor<boolean>, load: () => Promise<T[]>): Accessor<T[] | undefined> {
   const [attempt, setAttempt] = createSignal(0);
-  const [polygons] = createResource(
+  const [shapes] = createResource(
     () => attempt() || false,
     () =>
-      loadCenterPolygons().catch((err) => {
-        console.error('[altitude view] could not load center sector shapes', err);
+      load().catch((err) => {
+        console.error('[altitude view] could not load sector shapes', err);
         throw err;
       }),
   );
   createEffect(
-    on(props.view, (view) => {
-      if (view !== 'all' && (polygons.state === 'unresolved' || polygons.state === 'errored')) {
-        setAttempt((n) => n + 1);
-      }
+    on(wanted, (isWanted) => {
+      if (isWanted && (shapes.state === 'unresolved' || shapes.state === 'errored')) setAttempt((n) => n + 1);
     }),
   );
+  return () => (shapes.state === 'ready' ? shapes() : undefined);
+}
 
-  const sectors = createMemo(
+/**
+ * Labels of the labelled views (center Low/High, TRACON): owner, top and bottom of each
+ * polygon of the displayed sectors on that map, in the owner's color. Must be rendered inside
+ * <MapGL>, after the polygon layers.
+ */
+export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) => {
+  const isTracon = () => props.view() === 'tracon';
+  const centerShapes = createShapes(() => isCenterView(props.view()), loadCenterPolygons);
+  const traconShapes = createShapes(isTracon, loadTraconPolygons);
+
+  const centerSectors = createMemo(
     () => new Map(props.store.centerDisplayStates.flatMap((a) => a.sectors).map((s) => [s.name, s])),
   );
-  const ownerOf = (sector: string) => props.centerOwners().get(sector) ?? sector;
+  const traconSectors = createMemo(
+    () =>
+      new Map<string, TraconSectorDisplayState>(
+        props.store.areaDisplayStates.flatMap((a) => a.sectors).map((s) => [s.name, s]),
+      ),
+  );
+  const traconConfigs = createMemo(() => new Map(props.store.areaDisplayStates.map((a) => [a.name, a.selectedConfig])));
 
-  // A combined sector shows when its parent is checked, like its polygons.
-  const visiblePolygons = createMemo(
+  // A combined sector shows when its parent is checked, like its polygons. A TRACON polygon
+  // shows in its own area's selected config, whichever area its parent is in.
+  const visiblePolygons = createMemo<SectorPolygon[]>(
     () => {
       const view = props.view();
-      if (view === 'all' || polygons.state !== 'ready') return [];
-      return polygons().filter((p) => sectors().get(ownerOf(p.sector))?.isDisplayed && isSectorInView(view, p.sector));
+      if (isCenterView(view)) {
+        const owners = props.centerOwners();
+        return (centerShapes() ?? []).filter(
+          (p) => centerSectors().get(owners.get(p.sector) ?? p.sector)?.isDisplayed && isSectorInView(view, p.sector),
+        );
+      }
+      if (view === 'tracon') {
+        const owners = props.traconOwners();
+        const configs = traconConfigs();
+        return (traconShapes() ?? []).filter((p) => {
+          const config = configs.get(p.area);
+          return (
+            config !== undefined &&
+            p.configs.includes(config) &&
+            traconSectors().get(owners.get(p.sector) ?? p.sector)?.isDisplayed
+          );
+        });
+      }
+      return [];
     },
     [],
     { equals: samePolygons },
   );
 
-  const labels = createMemo(() => buildAltitudeLabels(visiblePolygons(), props.centerOwners()));
+  const labels = createMemo(() =>
+    isTracon()
+      ? buildAltitudeLabels(visiblePolygons(), props.traconOwners(), TRACON_LABEL_OPTIONS)
+      : buildAltitudeLabels(visiblePolygons(), props.centerOwners(), CENTER_LABEL_OPTIONS),
+  );
 
-  const data = createMemo<FeatureCollection<Point, AltitudeLabelProperties>>(() => ({
-    type: 'FeatureCollection',
-    features: altitudeLabelFeatures(labels(), (owner) => sectors().get(owner)?.color ?? '#808080', props.isDark),
-  }));
+  const data = createMemo<FeatureCollection<Point, AltitudeLabelProperties>>(() => {
+    const sectors = isTracon() ? traconSectors() : centerSectors();
+    return {
+      type: 'FeatureCollection',
+      features: altitudeLabelFeatures(labels(), (owner) => sectors.get(owner)?.color ?? '#808080', props.isDark),
+    };
+  });
 
   return (
     <Show when={props.view() !== 'all'}>
@@ -95,7 +145,7 @@ export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) =>
             layout: {
               'text-field': ['get', 'text'],
               'text-font': ['Open Sans Bold', 'Arial Unicode MS Bold'],
-              'text-size': ['interpolate', ['linear'], ['zoom'], 5, 12, 7, 15, 9, 18],
+              'text-size': isTracon() ? TRACON_TEXT_SIZE : CENTER_TEXT_SIZE,
               'text-line-height': 1.15,
               'text-offset': ['get', 'offset'],
               'text-anchor': 'center',
