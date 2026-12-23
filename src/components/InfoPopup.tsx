@@ -16,7 +16,12 @@ interface InfoPopupProps {
 
 export const InfoPopup: Component<InfoPopupProps> = (props) => {
   const rows = createMemo(() =>
-    buildPopupRows(props.popupState.hoveredPolys, props.owners(), props.settings.popup.expandCombinedSectors ?? false),
+    buildPopupRows(
+      props.popupState.hoveredPolys,
+      props.owners(),
+      props.settings.popup.expandCombinedSectors ?? false,
+      props.popupState.traconCeiling,
+    ),
   );
   const pos = createMousePosition(window);
   const styleOffset = createMemo(() =>
@@ -51,8 +56,17 @@ export const InfoPopup: Component<InfoPopupProps> = (props) => {
                   >
                     {row.isMember ? `↳ ${row.label}` : row.label}
                   </td>
-                  <td class="font-mono w-12 text-center ml-3">{formatMinAlt(row.minAlt)}</td>
-                  <td class="font-mono w-12 text-center">{formatMaxAlt(row.maxAlt)}</td>
+                  <Show
+                    when={!row.isInTracon}
+                    fallback={
+                      <td colSpan={2} class="px-2 text-xs italic text-center text-gray-600">
+                        in TRACON
+                      </td>
+                    }
+                  >
+                    <td class="font-mono w-12 text-center ml-3">{formatMinAlt(row.minAlt)}</td>
+                    <td class="font-mono w-12 text-center">{formatMaxAlt(row.maxAlt)}</td>
+                  </Show>
                 </tr>
               )}
             </For>
