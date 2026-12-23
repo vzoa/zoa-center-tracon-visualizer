@@ -42,6 +42,8 @@ export interface Settings {
 
 export interface PopupState {
   hoveredPolys: mapboxgl.GeoJSONFeature[];
+  /** Top of the TRACON airspace under the pointer (checked or not), 0 when there is none. */
+  traconCeiling: number;
   vis: boolean;
 }
 

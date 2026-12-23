@@ -49,6 +49,7 @@ import { GeoJSONFeature, MapMouseEvent } from 'mapbox-gl';
 import { getUniqueLayers, isTransparentFill, getGeojsonSources } from '~/lib/geojson';
 import { logIfDev } from '~/lib/dev';
 import { InfoPopup } from '~/components/InfoPopup';
+import { traconCeilingOf } from '~/lib/popupRows';
 import { TopMenuBar, OpenMenu } from '~/components/TopMenuBar';
 import { AviationOverlayLayers } from '~/components/AviationOverlayLayers';
 import { ShareButton } from '~/components/ShareButton';
@@ -228,6 +229,7 @@ const App: Component = () => {
 
   const [popup, setPopup] = createStore<PopupState>({
     hoveredPolys: [],
+    traconCeiling: 0,
     vis: false,
   });
 
@@ -304,9 +306,12 @@ const App: Component = () => {
       fillLayers.forEach((l) =>
         isTransparentFill(l.layer?.paint as FillPaint) ? transparentLayers.push(l) : visibleLayers.push(l),
       );
+      // From every polygon: an unchecked TRACON still keeps center out of its airspace.
+      const traconCeiling = traconCeilingOf(fillLayers);
       if (settings.popup.showUncheckedSectors) {
         setPopup(
           produce((state) => {
+            state.traconCeiling = traconCeiling;
             state.vis = settings.popup.uncheckedSectorsInVisibleSectorsOnly ? visibleLayers.length > 0 : true;
             state.hoveredPolys = fillLayers;
           }),
@@ -314,6 +319,7 @@ const App: Component = () => {
       } else {
         setPopup(
           produce((state) => {
+            state.traconCeiling = traconCeiling;
             state.vis = visibleLayers.length > 0;
             state.hoveredPolys = visibleLayers;
           }),
