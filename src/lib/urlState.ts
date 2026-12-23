@@ -1,3 +1,4 @@
+import colorString from 'color-string';
 import {
   AppDisplayState,
   CenterAirspaceDisplayState,
@@ -13,13 +14,20 @@ import {
   TraconPolyDefinition,
 } from '~/lib/types';
 import { ALTITUDE_VIEWS, LabelledView } from '~/lib/altitudeView';
+import { BitReader, bitWidth, BitWriter, createBitReader, createBitWriter } from '~/lib/bitPacking';
 import { BASE_MAPS, MAP_STYLES } from '~/lib/config';
 import { DEFAULT_MAP_STYLE } from '~/lib/defaults';
-import { CENTER_SECTOR_NAMES, sanitizeCombinations, TRACON_SECTOR_NAMES } from '~/lib/sectorCombinations';
+import {
+  buildOwnerMap,
+  CENTER_SECTOR_NAMES,
+  sanitizeCombinations,
+  TRACON_SECTOR_NAMES,
+} from '~/lib/sectorCombinations';
 
 /**
- * Compact representation of sector state for URL encoding.
- * Uses delta compression - only includes values that differ from defaults.
+ * The state in a link, as decodeStateFromURL returns it. Values that are missing are the defaults.
+ * New links are bit-packed (see encodeStateToURL). Links made before that are this structure as
+ * JSON, and keep working.
  *
  * Structure:
  * - c: { areaIdx: { sectorIdx: [displayed, color?] } } - center sectors
@@ -84,6 +92,25 @@ export const URL_STATE_PARAM = 's';
 export const URL_EMBED_PARAM = 'embed';
 
 const DEFAULT_BASE_MAP_NAMES = BASE_MAPS.filter((m) => m.showDefault).map((m) => m.name);
+
+/**
+ * First byte of a packed link. A JSON link starts with `{` there, so this can't become 0x7b.
+ *
+ * Packed links store everything by position: the sectors in CENTER_POLY_DEFINITIONS and
+ * TRACON_POLY_DEFINITIONS, and the entries of TRACON_AIRSPACE_CONFIGS, TRACON_AIRPORT_CONFIGS,
+ * MAP_STYLES and BASE_MAPS. Adding, removing or reordering sectors, or reordering any of the
+ * other lists, changes what the bits of existing links mean. Raise this number when doing that, so
+ * those links are ignored instead of showing the wrong sectors. Adding to the end of the other
+ * lists is fine while the index still fits in the widths below.
+ */
+const PACKED_VERSION = 1;
+const JSON_FIRST_BYTE = '{'.charCodeAt(0);
+
+const VERSION_BITS = 8;
+const COLOR_BITS = 24;
+const CONFIG_BITS = 4;
+const MAP_STYLE_BITS = 4;
+const BASE_MAPS_BITS = 8;
 
 /** Validation Set derived from TRACON_AIRSPACE_CONFIGS in types.ts */
 const VALID_TRACON_AIRSPACE_CONFIGS = new Set<string>(TRACON_AIRSPACE_CONFIGS);
@@ -203,10 +230,71 @@ export function getURLEmbedView(): LabelledView | null {
   return ALTITUDE_VIEWS.find((view): view is LabelledView => view !== 'all' && view === value) ?? null;
 }
 
+/** `color` as a 24-bit number, or null if it isn't a color. Drops alpha, which the color picker can't set. */
+function toRgbNumber(color: string): number | null {
+  const rgb = colorString.get.rgb(color);
+  return rgb && (rgb[0] << 16) | (rgb[1] << 8) | rgb[2];
+}
+
+/** Writes the position of `value` in `values`, or of `fallback` if it isn't one of them. */
+function writeChoice<T>(out: BitWriter, values: readonly T[], value: T, fallback: T, width: number) {
+  const index = values.indexOf(value);
+  out.write(index === -1 ? values.indexOf(fallback) : index, width);
+}
+
+function readChoice<T>(bits: BitReader, values: readonly T[], width: number): T {
+  const index = bits.read(width);
+  if (index >= values.length) throw new RangeError(`Unknown choice ${index}`);
+  return values[index];
+}
+
 /**
- * Encode AppDisplayState to a URL-safe base64 string.
- * Uses delta compression - only encodes values that differ from defaults.
- * `mapDisplay` is only for embed links.
+ * One facility's combinations: whether there are any and, if so, the owner of each sector as its
+ * position in `sectorNames` plus one, or 0 for none. A parent owns itself, which keeps a parent
+ * without members.
+ */
+function writeCombinations(out: BitWriter, combinations: readonly SectorCombination[], sectorNames: string[]) {
+  out.writeFlag(combinations.length > 0);
+  if (combinations.length === 0) return;
+
+  const owners = buildOwnerMap(combinations);
+  for (const name of sectorNames) {
+    const owner = owners.get(name);
+    out.write(owner === undefined ? 0 : sectorNames.indexOf(owner) + 1, bitWidth(sectorNames.length));
+  }
+}
+
+function readCombinations(bits: BitReader, sectorNames: string[]): Record<string, string[]> | undefined {
+  if (!bits.readFlag()) return undefined;
+
+  const map: Record<string, string[]> = {};
+  for (const name of sectorNames) {
+    const owner = readChoice(bits, [null, ...sectorNames], bitWidth(sectorNames.length));
+    if (owner === null) continue;
+    map[owner] ??= [];
+    if (owner !== name) map[owner].push(name);
+  }
+  return map;
+}
+
+const centerSectorNames = (areas: CenterAreaDefinition[]) => areas.flatMap((a) => a.sectors.map((s) => s.sectorName));
+
+const traconSectorNames = (areas: TraconPolyDefinition[]): string[] =>
+  areas.flatMap((a) => a.polys.sectorConfigs.map((s) => s.sectorName));
+
+/**
+ * Encode the state for a link, as URL-safe base64 of these bits (unpackState reads them back):
+ * - version (8)
+ * - per sector, center sectors first: checked (1)
+ * - any changed colors (1); if so, per sector: changed (1) and, if so, RGB (24)
+ * - bay (4), SFO (4), OAK (4) and SJC (4) configs
+ * - any TRACON area not on its default config (1); if so, per area: config (4)
+ * - center combinations, then TRACON combinations (see writeCombinations)
+ * - map settings (1), only in embed links (`mapDisplay`); if so: map style (4), checked base maps
+ *   (8, first one in the lowest bit), magnetic north (1)
+ *
+ * The top-level configs are always there, so a link also sets the recipient's configs when they are
+ * the defaults.
  */
 export function encodeStateToURL(
   state: AppDisplayState,
@@ -221,100 +309,140 @@ export function encodeStateToURL(
   combinations: SectorCombinations = { center: [], tracon: [] },
   mapDisplay?: MapDisplay,
 ): string {
-  const compact: CompactSectorState = {};
+  const out = createBitWriter();
+  out.write(PACKED_VERSION, VERSION_BITS);
 
-  // Process center sectors
-  state.centerDisplayStates.forEach((area, areaIdx) => {
-    const defaultArea = centerDefaults[areaIdx];
-    if (!defaultArea) return;
-
-    area.sectors.forEach((sector, sectorIdx) => {
-      const defaultSector = defaultArea.sectors[sectorIdx];
-      if (!defaultSector) return;
-
-      // Include if displayed OR color changed from default
-      if (sector.isDisplayed || sector.color !== defaultSector.defaultColor) {
-        if (!compact.c) compact.c = {};
-        if (!compact.c[areaIdx]) compact.c[areaIdx] = {};
-
-        if (sector.color === defaultSector.defaultColor) {
-          compact.c[areaIdx][sectorIdx] = [sector.isDisplayed ? 1 : 0];
-        } else {
-          compact.c[areaIdx][sectorIdx] = [sector.isDisplayed ? 1 : 0, sector.color];
-        }
-      }
-    });
+  // Go by the sector definitions, not by the state: a state saved before a sector was added has
+  // fewer sectors, which would shift everything after it.
+  const sectorStates = new Map(
+    [...state.centerDisplayStates, ...state.areaDisplayStates].flatMap((area) =>
+      area.sectors.map((s) => [s.name as string, s] as const),
+    ),
+  );
+  const sectors = [
+    ...centerDefaults.flatMap((a) => a.sectors),
+    ...traconDefaults.flatMap((a) => a.polys.sectorConfigs),
+  ].map(({ sectorName, defaultColor }) => {
+    const sector = sectorStates.get(sectorName);
+    const color = toRgbNumber(sector?.color ?? defaultColor);
+    return {
+      isDisplayed: sector?.isDisplayed ?? false,
+      changedColor: color === toRgbNumber(defaultColor) ? null : color,
+    };
   });
 
-  // Process TRACON sectors and selectedConfigs
-  state.areaDisplayStates.forEach((area, areaIdx) => {
-    const defaultDef = traconDefaults[areaIdx];
-    if (!defaultDef) return;
+  for (const { isDisplayed } of sectors) out.writeFlag(isDisplayed);
 
-    // Track selectedConfig if different from default (delta compression)
-    if (area.selectedConfig !== defaultDef.polys.defaultConfig) {
-      if (!compact.tc) compact.tc = {};
-      compact.tc[areaIdx] = area.selectedConfig;
+  const hasChangedColors = sectors.some((s) => s.changedColor !== null);
+  out.writeFlag(hasChangedColors);
+  if (hasChangedColors) {
+    for (const { changedColor } of sectors) {
+      out.writeFlag(changedColor !== null);
+      if (changedColor !== null) out.write(changedColor, COLOR_BITS);
     }
-
-    area.sectors.forEach((sector, sectorIdx) => {
-      const defaultSector = defaultDef.polys.sectorConfigs[sectorIdx];
-      if (!defaultSector) return;
-
-      // Include if displayed OR color changed from default
-      if (sector.isDisplayed || sector.color !== defaultSector.defaultColor) {
-        if (!compact.t) compact.t = {};
-        if (!compact.t[areaIdx]) compact.t[areaIdx] = {};
-
-        if (sector.color === defaultSector.defaultColor) {
-          compact.t[areaIdx][sectorIdx] = [sector.isDisplayed ? 1 : 0];
-        } else {
-          compact.t[areaIdx][sectorIdx] = [sector.isDisplayed ? 1 : 0, sector.color];
-        }
-      }
-    });
-  });
-
-  // Include top-level configs only if different from defaults (delta compression)
-  if (configs.bayConfig !== DEFAULT_CONFIGS.bayConfig) {
-    compact.bc = configs.bayConfig;
-  }
-  if (configs.sfoConfig !== DEFAULT_CONFIGS.sfoConfig) {
-    compact.sc = configs.sfoConfig;
-  }
-  if (configs.oakConfig !== DEFAULT_CONFIGS.oakConfig) {
-    compact.oc = configs.oakConfig;
-  }
-  if (configs.sjcConfig !== DEFAULT_CONFIGS.sjcConfig) {
-    compact.jc = configs.sjcConfig;
   }
 
-  if (combinations.center.length > 0) compact.cb = toCombinationMap(combinations.center);
-  if (combinations.tracon.length > 0) compact.tb = toCombinationMap(combinations.tracon);
+  writeChoice(out, TRACON_AIRSPACE_CONFIGS, configs.bayConfig, DEFAULT_CONFIGS.bayConfig, CONFIG_BITS);
+  writeChoice(out, TRACON_AIRPORT_CONFIGS, configs.sfoConfig, DEFAULT_CONFIGS.sfoConfig, CONFIG_BITS);
+  writeChoice(out, TRACON_AIRPORT_CONFIGS, configs.oakConfig, DEFAULT_CONFIGS.oakConfig, CONFIG_BITS);
+  writeChoice(out, TRACON_AIRPORT_CONFIGS, configs.sjcConfig, DEFAULT_CONFIGS.sjcConfig, CONFIG_BITS);
 
+  const areaConfigs = traconDefaults.map(({ polys }, areaIdx) => ({
+    selected: state.areaDisplayStates[areaIdx]?.selectedConfig ?? polys.defaultConfig,
+    default: polys.defaultConfig,
+  }));
+  const hasChangedAreaConfigs = areaConfigs.some((c) => c.selected !== c.default);
+  out.writeFlag(hasChangedAreaConfigs);
+  if (hasChangedAreaConfigs) {
+    for (const c of areaConfigs) writeChoice(out, TRACON_AIRSPACE_CONFIGS, c.selected, c.default, CONFIG_BITS);
+  }
+
+  writeCombinations(out, combinations.center, centerSectorNames(centerDefaults));
+  writeCombinations(out, combinations.tracon, traconSectorNames(traconDefaults));
+
+  out.writeFlag(mapDisplay !== undefined);
   if (mapDisplay) {
     const { mapStyle, baseMaps, northReference } = mapDisplay;
-    if (mapStyle.label !== DEFAULT_MAP_STYLE.label) compact.ms = mapStyle.label;
-    if (BASE_MAPS.some((m) => baseMaps.includes(m.name) !== m.showDefault)) compact.bm = [...baseMaps];
-    if (northReference === 'magnetic') compact.nr = northReference;
+    const styleLabels = MAP_STYLES.map((s) => s.label);
+    writeChoice(out, styleLabels, mapStyle.label, DEFAULT_MAP_STYLE.label, MAP_STYLE_BITS);
+    out.write(
+      BASE_MAPS.reduce((mask, m, i) => (baseMaps.includes(m.name) ? mask | (1 << i) : mask), 0),
+      BASE_MAPS_BITS,
+    );
+    out.writeFlag(northReference === 'magnetic');
   }
 
-  // If nothing differs from defaults, return empty string
-  if (Object.keys(compact).length === 0) {
-    return '';
+  return out.toBase64Url();
+}
+
+/** Reads what encodeStateToURL wrote. Throws on anything else, such as a link that was cut off. */
+function unpackState(
+  bytes: string,
+  centerDefaults: CenterAreaDefinition[],
+  traconDefaults: TraconPolyDefinition[],
+): CompactSectorState {
+  const bits = createBitReader(bytes);
+  const version = bits.read(VERSION_BITS);
+  if (version !== PACKED_VERSION) throw new Error(`Unknown link version ${version}`);
+
+  const centerCounts = centerDefaults.map((a) => a.sectors.length);
+  const traconCounts = traconDefaults.map((a) => a.polys.sectorConfigs.length);
+  const sectorCount = [...centerCounts, ...traconCounts].reduce((sum, n) => sum + n, 0);
+
+  const displayed = Array.from({ length: sectorCount }, () => bits.read(1));
+  const hasChangedColors = bits.readFlag();
+  const sectors = displayed.map((d): [number, string?] =>
+    hasChangedColors && bits.readFlag() ? [d, `#${bits.read(COLOR_BITS).toString(16).padStart(6, '0')}`] : [d],
+  );
+
+  // Splits the flat sector list back into { areaIdx: { sectorIdx: sector } }.
+  let next = 0;
+  const toSectorMap = (counts: number[]) =>
+    Object.fromEntries(
+      counts.map((count, areaIdx) => [
+        areaIdx,
+        Object.fromEntries(Array.from({ length: count }, (_, sectorIdx) => [sectorIdx, sectors[next++]])),
+      ]),
+    );
+
+  const state: CompactSectorState = {
+    c: toSectorMap(centerCounts),
+    t: toSectorMap(traconCounts),
+    bc: readChoice(bits, TRACON_AIRSPACE_CONFIGS, CONFIG_BITS),
+    sc: readChoice(bits, TRACON_AIRPORT_CONFIGS, CONFIG_BITS),
+    oc: readChoice(bits, TRACON_AIRPORT_CONFIGS, CONFIG_BITS),
+    jc: readChoice(bits, TRACON_AIRPORT_CONFIGS, CONFIG_BITS),
+  };
+
+  if (bits.readFlag()) {
+    state.tc = Object.fromEntries(
+      traconDefaults.map((_, areaIdx) => [areaIdx, readChoice(bits, TRACON_AIRSPACE_CONFIGS, CONFIG_BITS)]),
+    );
   }
 
-  // Base64 encode with URL-safe characters
-  const json = JSON.stringify(compact);
-  return btoa(json).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  state.cb = readCombinations(bits, centerSectorNames(centerDefaults));
+  state.tb = readCombinations(bits, traconSectorNames(traconDefaults));
+
+  if (bits.readFlag()) {
+    state.ms = readChoice(bits, MAP_STYLES, MAP_STYLE_BITS).label;
+    const checkedBaseMaps = bits.read(BASE_MAPS_BITS);
+    state.bm = BASE_MAPS.filter((_, i) => checkedBaseMaps & (1 << i)).map((m) => m.name);
+    state.nr = bits.readFlag() ? 'magnetic' : 'true';
+  }
+
+  bits.expectEnd();
+  return state;
 }
 
 /**
- * Decode a URL state string back to CompactSectorState.
+ * Decode a URL state string (packed, or JSON from an older link) back to CompactSectorState.
  * Returns null if the parameter is missing, empty, or malformed.
- * Performs thorough validation of the JSON structure.
  */
-export function decodeStateFromURL(urlParam: string | null): CompactSectorState | null {
+export function decodeStateFromURL(
+  urlParam: string | null,
+  centerDefaults: CenterAreaDefinition[],
+  traconDefaults: TraconPolyDefinition[],
+): CompactSectorState | null {
   if (!urlParam) return null;
 
   try {
@@ -322,8 +450,10 @@ export function decodeStateFromURL(urlParam: string | null): CompactSectorState 
     let base64 = urlParam.replace(/-/g, '+').replace(/_/g, '/');
     while (base64.length % 4) base64 += '=';
 
-    const json = atob(base64);
-    const parsed = JSON.parse(json);
+    const bytes = atob(base64);
+    if (bytes.charCodeAt(0) !== JSON_FIRST_BYTE) return unpackState(bytes, centerDefaults, traconDefaults);
+
+    const parsed = JSON.parse(bytes);
 
     // Validate root object
     if (typeof parsed !== 'object' || parsed === null) return null;
@@ -414,9 +544,6 @@ export function getURLMapDisplay(urlState: CompactSectorState | null): MapDispla
     northReference: urlState?.nr === 'magnetic' ? 'magnetic' : 'true',
   };
 }
-
-const toCombinationMap = (combinations: readonly SectorCombination[]): Record<string, string[]> =>
-  Object.fromEntries(combinations.map((c) => [c.parent, [...c.children]]));
 
 const fromCombinationMap = (map: Record<string, string[]> | undefined, sectorNames: ReadonlySet<string>) =>
   sanitizeCombinations(
