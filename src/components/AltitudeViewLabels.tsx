@@ -26,6 +26,7 @@ import {
   TRACON_LABEL_OPTIONS,
 } from '~/lib/altitudeView';
 import { loadCenterPolygons, loadTraconPolygons } from '~/lib/sectorPolygons';
+import { FitToPolygons } from '~/components/FitToPolygons';
 
 interface AltitudeViewLabelsProps {
   view: Accessor<AltitudeView>;
@@ -35,6 +36,8 @@ interface AltitudeViewLabelsProps {
   traconOwners: Accessor<ReadonlyMap<string, string>>;
   /** Dark base map: labels get a black outline instead of a white one. */
   isDark: boolean;
+  /** Keep the labelled sectors in frame (see `FitToPolygons`), with this bearing. For embedded maps. */
+  fitWithBearing?: number;
 }
 
 const SOURCE_ID = 'altitude-view-label-source';
@@ -48,9 +51,13 @@ const TRACON_TEXT_SIZE = ['interpolate', ['linear'], ['zoom'], 8, 10, 10, 13, 12
 
 const samePolygons = (a: SectorPolygon[], b: SectorPolygon[]) => a.length === b.length && a.every((p, i) => p === b[i]);
 
+/** Wait after the n-th failed fetch of the shapes: 2 s, 4 s, 8 s, … up to a minute. */
+const retryDelayMs = (attempt: number) => Math.min(1000 * 2 ** attempt, 60_000);
+
 /**
- * A facility's sector shapes, fetched the first time `wanted` turns true. After a failed
- * fetch, the next time it turns true tries again. Undefined until loaded.
+ * A facility's sector shapes, fetched the first time `wanted` turns true. A failed fetch is tried
+ * again after a while as long as they are wanted (an embedded map never switches views), and the
+ * next time `wanted` turns true. Undefined until loaded.
  */
 function createShapes<T>(wanted: Accessor<boolean>, load: () => Promise<T[]>): Accessor<T[] | undefined> {
   const [attempt, setAttempt] = createSignal(0);
@@ -67,6 +74,11 @@ function createShapes<T>(wanted: Accessor<boolean>, load: () => Promise<T[]>): A
       if (isWanted && (shapes.state === 'unresolved' || shapes.state === 'errored')) setAttempt((n) => n + 1);
     }),
   );
+  createEffect(() => {
+    if (!wanted() || shapes.state !== 'errored') return;
+    const timer = setTimeout(() => setAttempt((n) => n + 1), retryDelayMs(untrack(attempt)));
+    onCleanup(() => clearTimeout(timer));
+  });
   return () => (shapes.state === 'ready' ? shapes() : undefined);
 }
 
@@ -165,6 +177,9 @@ export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) =>
         />
         <SyncData data={data()} />
       </Source>
+      <Show when={props.fitWithBearing !== undefined}>
+        <FitToPolygons polygons={visiblePolygons()} bearing={props.fitWithBearing!} />
+      </Show>
     </Show>
   );
 };

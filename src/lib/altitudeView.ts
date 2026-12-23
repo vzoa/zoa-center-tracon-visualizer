@@ -11,6 +11,7 @@ import { compareSectorNames, mergeAltitudeBands } from '~/lib/sectorCombinations
  */
 export const ALTITUDE_VIEWS = ['all', 'low', 'high', 'tracon'] as const;
 export type AltitudeView = (typeof ALTITUDE_VIEWS)[number];
+export type LabelledView = Exclude<AltitudeView, 'all'>;
 
 export const isCenterView = (view: AltitudeView): view is 'low' | 'high' => view === 'low' || view === 'high';
 
@@ -89,9 +90,9 @@ const snapAll = (geom: MultiPolygon): MultiPolygon =>
   geom.map((polygon) => polygon.map((ring) => ring.map(([x, y]): Pair => [snap(x), snap(y)])));
 
 /** [minX, minY, maxX, maxY] */
-type BBox = [number, number, number, number];
+export type BBox = [number, number, number, number];
 
-const bboxOf = (rings: readonly Ring[]): BBox => {
+export const bboxOf = (rings: readonly Ring[]): BBox => {
   const box: BBox = [Infinity, Infinity, -Infinity, -Infinity];
   for (const ring of rings) {
     for (const [x, y] of ring) {

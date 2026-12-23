@@ -2,6 +2,8 @@ import {
   AppDisplayState,
   CenterAirspaceDisplayState,
   CenterAreaDefinition,
+  MapStyle,
+  NorthReference,
   SectorCombination,
   TRACON_AIRSPACE_CONFIGS,
   TraconAirspaceConfig,
@@ -10,6 +12,9 @@ import {
   TraconAirportConfig,
   TraconPolyDefinition,
 } from '~/lib/types';
+import { ALTITUDE_VIEWS, LabelledView } from '~/lib/altitudeView';
+import { BASE_MAPS, MAP_STYLES } from '~/lib/config';
+import { DEFAULT_MAP_STYLE } from '~/lib/defaults';
 import { CENTER_SECTOR_NAMES, sanitizeCombinations, TRACON_SECTOR_NAMES } from '~/lib/sectorCombinations';
 
 /**
@@ -23,6 +28,11 @@ import { CENTER_SECTOR_NAMES, sanitizeCombinations, TRACON_SECTOR_NAMES } from '
  * - bc, sc, oc, jc: top-level configs (only if different from defaults)
  * - cb: { parentSector: [memberSector, ...] } - combined center sectors, by sector name
  * - tb: { parentSector: [memberSector, ...] } - combined TRACON sectors, by sector name
+ *
+ * Embed links only (a share link leaves the recipient's own map settings alone):
+ * - ms: map style label (only if not the default style)
+ * - bm: names of the checked base maps (only if different from the default ones)
+ * - nr: 'magnetic' (only if magnetic north is up)
  */
 interface CompactSectorState {
   c?: Record<number, Record<number, [number, string?]>>; // center
@@ -34,6 +44,17 @@ interface CompactSectorState {
   jc?: string; // sjcConfig (only if not 'SJCW')
   cb?: Record<string, string[]>; // combined center sectors (only if any)
   tb?: Record<string, string[]>; // combined TRACON sectors (only if any)
+  ms?: string; // map style label (embed links)
+  bm?: string[]; // checked base maps (embed links)
+  nr?: NorthReference; // north reference (embed links)
+}
+
+/** The map settings an embed link carries besides the shared sector state. */
+export interface MapDisplay {
+  mapStyle: MapStyle;
+  /** Names of the checked base maps. */
+  baseMaps: readonly string[];
+  northReference: NorthReference;
 }
 
 /** Combined sectors of each facility. */
@@ -58,6 +79,11 @@ export interface URLConfigState {
 
 /** URL parameter name for state - single source of truth */
 export const URL_STATE_PARAM = 's';
+
+/** URL parameter that shows one labelled map without any controls: `embed=low|high|tracon`. */
+export const URL_EMBED_PARAM = 'embed';
+
+const DEFAULT_BASE_MAP_NAMES = BASE_MAPS.filter((m) => m.showDefault).map((m) => m.name);
 
 /** Validation Set derived from TRACON_AIRSPACE_CONFIGS in types.ts */
 const VALID_TRACON_AIRSPACE_CONFIGS = new Set<string>(TRACON_AIRSPACE_CONFIGS);
@@ -169,8 +195,18 @@ export function getURLStateParam(): string | null {
 }
 
 /**
+ * The labelled map to show without any controls, or null for the normal app (no `embed`
+ * parameter, or not a map we have).
+ */
+export function getURLEmbedView(): LabelledView | null {
+  const value = new URLSearchParams(window.location.search).get(URL_EMBED_PARAM);
+  return ALTITUDE_VIEWS.find((view): view is LabelledView => view !== 'all' && view === value) ?? null;
+}
+
+/**
  * Encode AppDisplayState to a URL-safe base64 string.
  * Uses delta compression - only encodes values that differ from defaults.
+ * `mapDisplay` is only for embed links.
  */
 export function encodeStateToURL(
   state: AppDisplayState,
@@ -183,6 +219,7 @@ export function encodeStateToURL(
     sjcConfig: TraconAirportConfig;
   },
   combinations: SectorCombinations = { center: [], tracon: [] },
+  mapDisplay?: MapDisplay,
 ): string {
   const compact: CompactSectorState = {};
 
@@ -254,6 +291,13 @@ export function encodeStateToURL(
 
   if (combinations.center.length > 0) compact.cb = toCombinationMap(combinations.center);
   if (combinations.tracon.length > 0) compact.tb = toCombinationMap(combinations.tracon);
+
+  if (mapDisplay) {
+    const { mapStyle, baseMaps, northReference } = mapDisplay;
+    if (mapStyle.label !== DEFAULT_MAP_STYLE.label) compact.ms = mapStyle.label;
+    if (BASE_MAPS.some((m) => baseMaps.includes(m.name) !== m.showDefault)) compact.bm = [...baseMaps];
+    if (northReference === 'magnetic') compact.nr = northReference;
+  }
 
   // If nothing differs from defaults, return empty string
   if (Object.keys(compact).length === 0) {
@@ -357,6 +401,18 @@ export function getURLConfigState(urlState: CompactSectorState | null): URLConfi
   }
 
   return result;
+}
+
+/** Map settings of an embed link; missing or unknown values are the defaults. */
+export function getURLMapDisplay(urlState: CompactSectorState | null): MapDisplay {
+  const baseMaps: unknown = urlState?.bm;
+  return {
+    mapStyle: MAP_STYLES.find((s) => s.label === urlState?.ms) ?? DEFAULT_MAP_STYLE,
+    baseMaps: Array.isArray(baseMaps)
+      ? BASE_MAPS.map((m) => m.name).filter((name) => baseMaps.includes(name))
+      : DEFAULT_BASE_MAP_NAMES,
+    northReference: urlState?.nr === 'magnetic' ? 'magnetic' : 'true',
+  };
 }
 
 const toCombinationMap = (combinations: readonly SectorCombination[]): Record<string, string[]> =>

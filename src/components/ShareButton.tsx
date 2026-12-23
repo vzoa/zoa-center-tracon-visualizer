@@ -1,5 +1,5 @@
-import { Accessor, Component, createSignal, Show } from 'solid-js';
-import { Link, Check, X } from 'lucide-solid';
+import { Accessor, Component, Show } from 'solid-js';
+import { CodeXml, Link } from 'lucide-solid';
 import {
   AppDisplayState,
   CenterAreaDefinition,
@@ -8,7 +8,9 @@ import {
   TraconAirportConfig,
   TraconPolyDefinition,
 } from '~/lib/types';
-import { encodeStateToURL, URL_STATE_PARAM } from '~/lib/urlState';
+import { AltitudeView, LabelledView } from '~/lib/altitudeView';
+import { encodeStateToURL, MapDisplay, URL_EMBED_PARAM, URL_STATE_PARAM } from '~/lib/urlState';
+import { CopyLinkButton } from '~/components/CopyLinkButton';
 
 interface ShareButtonProps {
   store: AppDisplayState;
@@ -20,69 +22,62 @@ interface ShareButtonProps {
   sjcConfig: Accessor<TraconAirportConfig>;
   centerCombinations: Accessor<SectorCombination[]>;
   traconCombinations: Accessor<SectorCombination[]>;
+  altitudeView: Accessor<AltitudeView>;
+  /** Map settings that go into an embed link. */
+  mapDisplay: Accessor<MapDisplay>;
 }
 
+/**
+ * Share copies a link to the app with the current sectors. While a labelled view is on, Embed
+ * copies a link to only that map, without any controls.
+ */
 export const ShareButton: Component<ShareButtonProps> = (props) => {
-  const [copied, setCopied] = createSignal(false);
-  const [error, setError] = createSignal(false);
+  const buildUrl = (embedView?: LabelledView) => {
+    const encoded = encodeStateToURL(
+      props.store,
+      props.centerDefaults,
+      props.traconDefaults,
+      {
+        bayConfig: props.bayConfig(),
+        sfoConfig: props.sfoConfig(),
+        oakConfig: props.oakConfig(),
+        sjcConfig: props.sjcConfig(),
+      },
+      { center: props.centerCombinations(), tracon: props.traconCombinations() },
+      embedView && props.mapDisplay(),
+    );
 
-  const handleCopy = async () => {
-    try {
-      const encoded = encodeStateToURL(
-        props.store,
-        props.centerDefaults,
-        props.traconDefaults,
-        {
-          bayConfig: props.bayConfig(),
-          sfoConfig: props.sfoConfig(),
-          oakConfig: props.oakConfig(),
-          sjcConfig: props.sjcConfig(),
-        },
-        { center: props.centerCombinations(), tracon: props.traconCombinations() },
-      );
+    const url = new URL(window.location.href);
+    url.search = ''; // Clear existing params
 
-      const url = new URL(window.location.href);
-      url.search = ''; // Clear existing params
+    if (embedView) url.searchParams.set(URL_EMBED_PARAM, embedView);
+    if (encoded) url.searchParams.set(URL_STATE_PARAM, encoded);
+    return url.toString();
+  };
 
-      if (encoded) {
-        url.searchParams.set(URL_STATE_PARAM, encoded);
-      }
-
-      await navigator.clipboard.writeText(url.toString());
-      setCopied(true);
-      setError(false);
-
-      // Reset after 2 seconds
-      setTimeout(() => setCopied(false), 2000);
-    } catch (e) {
-      console.error('Failed to copy URL:', e);
-      setError(true);
-      setCopied(false);
-
-      // Reset error after 3 seconds
-      setTimeout(() => setError(false), 3000);
-    }
+  const labelledView = () => {
+    const view = props.altitudeView();
+    return view === 'all' ? undefined : view;
   };
 
   return (
-    <button
-      onClick={handleCopy}
-      class="flex items-center gap-1 h-8 px-3 text-sm font-medium rounded bg-slate-700 hover:bg-slate-600 text-white transition-colors cursor-pointer"
-      classList={{ 'bg-red-600 hover:bg-red-500': error() }}
-      title="Copy shareable URL with current sector states, configs and combined sectors"
-    >
-      <Show when={error()}>
-        <X class="w-4 h-4" />
-        <span>Failed!</span>
+    <>
+      <Show when={labelledView()}>
+        {(view) => (
+          <CopyLinkButton
+            label="Embed"
+            title="Copy a link to only this map, without menus or buttons, to show on a website"
+            icon={<CodeXml class="w-4 h-4" />}
+            getUrl={() => buildUrl(view())}
+          />
+        )}
       </Show>
-      <Show when={!error() && copied()}>
-        <Check class="w-4 h-4" />
-        <span>Copied!</span>
-      </Show>
-      <Show when={!error() && !copied()}>
-        <Link class="w-4 h-4" />
-        <span>Share</span>
-      </Show>
-    </button>
+      <CopyLinkButton
+        label="Share"
+        title="Copy shareable URL with current sector states, configs and combined sectors"
+        icon={<Link class="w-4 h-4" />}
+        getUrl={() => buildUrl()}
+      />
+    </>
   );
 };
