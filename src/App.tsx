@@ -125,7 +125,7 @@ const createTraconDefaultState = (config: TraconAreaPolys): TraconAirspaceDispla
 
 const App: Component = () => {
   const urlStateParam = getURLStateParam();
-  const decodedURLState = decodeStateFromURL(urlStateParam);
+  const decodedURLState = decodeStateFromURL(urlStateParam, CENTER_POLY_DEFINITIONS, TRACON_POLY_DEFINITIONS);
   const urlConfigState = getURLConfigState(decodedURLState);
 
   // `embed=low|high|tracon` shows only that labelled map, without any controls, for use on

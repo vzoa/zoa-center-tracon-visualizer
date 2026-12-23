@@ -163,6 +163,7 @@ export const navdataPointUrl = (identifier: string) =>
 const NAVDATA_ID_RE = /^[A-Z0-9]{2,10}$/;
 export const isValidNavdataIdentifier = (s: string): boolean => NAVDATA_ID_RE.test(s);
 
+/** Links store the position in this list; see PACKED_VERSION in urlState.ts before reordering it. */
 export const MAP_STYLES: MapStyle[] = [
   DEFAULT_MAP_STYLE,
   {
@@ -182,6 +183,7 @@ export const MAP_STYLES: MapStyle[] = [
   },
 ];
 
+/** Links store the position in this list; see PACKED_VERSION in urlState.ts before reordering it. */
 export const BASE_MAPS: BaseMap[] = [
   {
     name: 'LO W-S',
@@ -374,6 +376,10 @@ const CENTER_AREA_SOUTH_POLYS: CenterAreaDefinition = {
   ],
 };
 
+/**
+ * Links store sectors by their position in these areas; see PACKED_VERSION in urlState.ts before
+ * adding, removing or reordering sectors.
+ */
 export const CENTER_POLY_DEFINITIONS = [
   CENTER_AREA_NORTH_POLYS,
   CENTER_AREA_EAST_POLYS,
@@ -819,6 +825,10 @@ const MIL_POLYS: TraconAreaPolys = {
   ],
 };
 
+/**
+ * Links store areas and sectors by their position in this list; see PACKED_VERSION in urlState.ts
+ * before adding, removing or reordering any.
+ */
 export const TRACON_POLY_DEFINITIONS: TraconPolyDefinition[] = [
   { name: 'FAT', polys: FAT_POLYS },
   { name: 'Area E NV', polys: E_NV_POLYS },

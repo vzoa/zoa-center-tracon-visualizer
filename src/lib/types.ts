@@ -113,7 +113,10 @@ export type TraconAirspaceConfigDependentGroup =
   | 'Area C'
   | 'Area D';
 
-/** Valid TraconAirspaceConfig values - single source of truth */
+/**
+ * Valid TraconAirspaceConfig values - single source of truth. Links store the position in this
+ * list; see PACKED_VERSION in urlState.ts before reordering it.
+ */
 export const TRACON_AIRSPACE_CONFIGS = [
   'FATN',
   'FATS',
@@ -131,7 +134,10 @@ export const TRACON_AIRSPACE_CONFIGS = [
 
 export type TraconAirspaceConfig = (typeof TRACON_AIRSPACE_CONFIGS)[number];
 
-/** Valid TraconAirportConfig values - single source of truth */
+/**
+ * Valid TraconAirportConfig values - single source of truth. Links store the position in this
+ * list; see PACKED_VERSION in urlState.ts before reordering it.
+ */
 export const TRACON_AIRPORT_CONFIGS = ['SFOW', 'SFO19', 'SFO10', 'OAKW', 'OAKE', 'SJCW', 'SJCE'] as const;
 
 export type TraconAirportConfig = (typeof TRACON_AIRPORT_CONFIGS)[number];

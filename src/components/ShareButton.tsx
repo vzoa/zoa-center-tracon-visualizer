@@ -51,7 +51,7 @@ export const ShareButton: Component<ShareButtonProps> = (props) => {
     url.search = ''; // Clear existing params
 
     if (embedView) url.searchParams.set(URL_EMBED_PARAM, embedView);
-    if (encoded) url.searchParams.set(URL_STATE_PARAM, encoded);
+    url.searchParams.set(URL_STATE_PARAM, encoded);
     return url.toString();
   };
 
