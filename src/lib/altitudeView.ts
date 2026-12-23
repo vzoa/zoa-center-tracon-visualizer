@@ -3,11 +3,16 @@ import polylabel from 'polylabel';
 import colorString from 'color-string';
 import type { Feature, Point } from 'geojson';
 import { CENTER_POLY_DEFINITIONS } from '~/lib/config';
-import { compareSectorNames, mergeAltitudeBands } from '~/lib/centerCombinations';
+import { compareSectorNames, mergeAltitudeBands } from '~/lib/sectorCombinations';
 
-/** Which center sectors the map shows: all of them, the low sectors, or the high sectors. */
-export const ALTITUDE_VIEWS = ['all', 'low', 'high'] as const;
+/**
+ * What the map shows: all sectors (`all`), or one labelled map of checked sectors: the center
+ * low or high sectors, or the TRACON sectors.
+ */
+export const ALTITUDE_VIEWS = ['all', 'low', 'high', 'tracon'] as const;
 export type AltitudeView = (typeof ALTITUDE_VIEWS)[number];
+
+export const isCenterView = (view: AltitudeView): view is 'low' | 'high' => view === 'low' || view === 'high';
 
 // Altitudes are in 100s of feet; 0 is the surface and 999 unlimited.
 export const formatMinAlt = (alt: number) => (alt === 0 ? 'SFC' : alt.toString().padStart(3, '0'));
@@ -20,16 +25,18 @@ const STRATUM_BY_SECTOR = new Map(
 /**
  * Whether a center sector is on the view's map. Low and high are a facility designation per
  * sector (`stratum` in `lib/config.ts`), not derived from altitudes: a low sector shows with all
- * its polygons, shelves above FL240 included. A sector marked `both` is on both maps.
+ * its polygons, shelves above FL240 included. A sector marked `both` is on both maps. The TRACON
+ * map has no center sectors.
  */
 export function isSectorInView(view: AltitudeView, sector: string): boolean {
   if (view === 'all') return true;
+  if (!isCenterView(view)) return false;
   const stratum = STRATUM_BY_SECTOR.get(sector);
   return stratum === 'both' || stratum === view;
 }
 
-/** One polygon of a center sector, coordinates in [lon, lat]. */
-export interface CenterPolygon {
+/** One polygon of a sector, coordinates in [lon, lat]. */
+export interface SectorPolygon {
   sector: string;
   minAlt: number;
   maxAlt: number;
@@ -51,43 +58,97 @@ export interface AltitudeLabel {
   blocks: AltitudeLabelBlock[];
 }
 
-/** Pieces thinner than this are slivers where neighboring sector outlines don't quite line up. */
-const MIN_LABEL_RADIUS_NM = 1;
+/** Per-facility tuning: TRACON shelves are about ten times smaller than center sectors. */
+export interface AltitudeLabelOptions {
+  /** Pieces with a smaller inner radius are slivers where neighboring outlines don't quite line up. */
+  minRadiusNm: number;
+  /**
+   * How close to the best label position polylabel must get, in degrees of latitude. Kept well
+   * under `minRadiusNm`, or a real piece could be measured thinner than it is and dropped.
+   */
+  precisionDeg: number;
+}
+
+/** Center sectors are 5 NM or more across inside; slivers between them are far thinner. */
+export const CENTER_LABEL_OPTIONS: AltitudeLabelOptions = { minRadiusNm: 1, precisionDeg: 0.005 };
+/** The thinnest TRACON shelf is about 0.4 NM inside; slivers between TRACON outlines stay under 0.05 NM. */
+export const TRACON_LABEL_OPTIONS: AltitudeLabelOptions = { minRadiusNm: 0.2, precisionDeg: 0.0005 };
+
 const NM_PER_DEGREE = 60;
-/** Label position precision, in degrees of latitude (~0.3 NM). */
-const LABEL_PRECISION = 0.005;
+
+/**
+ * Outlines, and every clipping result, are snapped to this grid (in degrees, about 10 cm).
+ * Neighboring outlines share borders whose points differ only in the last digits, and the
+ * intersection points clipping adds are no better; unsnapped, polygon-clipping fails on a few
+ * percent of the sets of TRACON sectors one can check ("Unable to complete output ring").
+ * Snapping only the outlines doesn't help.
+ */
+const SNAP_GRID_DEG = 1e-6;
+const snap = (v: number) => Math.round(v / SNAP_GRID_DEG) * SNAP_GRID_DEG;
+const snapAll = (geom: MultiPolygon): MultiPolygon =>
+  geom.map((polygon) => polygon.map((ring) => ring.map(([x, y]): Pair => [snap(x), snap(y)])));
+
+/** [minX, minY, maxX, maxY] */
+type BBox = [number, number, number, number];
+
+const bboxOf = (rings: readonly Ring[]): BBox => {
+  const box: BBox = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const ring of rings) {
+    for (const [x, y] of ring) {
+      box[0] = Math.min(box[0], x);
+      box[1] = Math.min(box[1], y);
+      box[2] = Math.max(box[2], x);
+      box[3] = Math.max(box[3], y);
+    }
+  }
+  return box;
+};
+
+const bboxesOverlap = (a: BBox, b: BBox) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 
 interface Piece {
   geom: MultiPolygon;
-  members: CenterPolygon[];
+  bbox: BBox;
+  members: SectorPolygon[];
 }
+
+const piece = (geom: MultiPolygon, members: SectorPolygon[]): Piece => ({ geom, bbox: bboxOf(geom.flat()), members });
 
 /**
  * Cuts the polygons into pieces that are each covered by one set of polygons. Neighbors stay
  * separate pieces; a polygon stacked over part of another splits it into covered and uncovered parts.
+ * Pieces whose bounding box misses the polygon are kept as they are without clipping.
+ * `project` must snap to {@link SNAP_GRID_DEG}, like the clipping results.
  */
-function overlay(polygons: readonly CenterPolygon[], project: (p: Pair) => Pair): Piece[] {
+function overlay(polygons: readonly SectorPolygon[], project: (p: Pair) => Pair): Piece[] {
   let pieces: Piece[] = [];
   for (const polygon of polygons) {
     const geom: Polygon = polygon.rings.map((ring) => ring.map(project));
+    const box = bboxOf(geom);
     const next: Piece[] = [];
-    for (const piece of pieces) {
-      const inside = polygonClipping.intersection(piece.geom, geom);
-      if (inside.length > 0) next.push({ geom: inside, members: [...piece.members, polygon] });
-      const outside = polygonClipping.difference(piece.geom, geom);
-      if (outside.length > 0) next.push({ geom: outside, members: piece.members });
+    const touched: Piece[] = [];
+    for (const p of pieces) {
+      if (!bboxesOverlap(p.bbox, box)) {
+        next.push(p);
+        continue;
+      }
+      touched.push(p);
+      const inside = snapAll(polygonClipping.intersection(p.geom, geom));
+      if (inside.length > 0) next.push(piece(inside, [...p.members, polygon]));
+      const outside = snapAll(polygonClipping.difference(p.geom, geom));
+      if (outside.length > 0) next.push(piece(outside, p.members));
     }
     const uncovered =
-      pieces.length > 0 ? polygonClipping.difference(geom, ...pieces.map((p) => p.geom)) : [geom];
-    if (uncovered.length > 0) next.push({ geom: uncovered, members: [polygon] });
+      touched.length > 0 ? snapAll(polygonClipping.difference(geom, ...touched.map((p) => p.geom))) : [geom];
+    if (uncovered.length > 0) next.push(piece(uncovered, [polygon]));
     pieces = next;
   }
   return pieces;
 }
 
 /** One block per owner and continuous band: stacked polygons of one owner merge (40 SFC–080 + 41 090–230 → SFC–230). */
-function labelBlocks(members: readonly CenterPolygon[], owners: ReadonlyMap<string, string>): AltitudeLabelBlock[] {
-  const byOwner = new Map<string, CenterPolygon[]>();
+function labelBlocks(members: readonly SectorPolygon[], owners: ReadonlyMap<string, string>): AltitudeLabelBlock[] {
+  const byOwner = new Map<string, SectorPolygon[]>();
   for (const member of members) {
     const owner = owners.get(member.sector) ?? member.sector;
     byOwner.set(owner, [...(byOwner.get(owner) ?? []), member]);
@@ -106,8 +167,9 @@ function labelBlocks(members: readonly CenterPolygon[], owners: ReadonlyMap<stri
  * sectors to their parent; other sectors label as themselves.
  */
 export function buildAltitudeLabels(
-  polygons: readonly CenterPolygon[],
+  polygons: readonly SectorPolygon[],
   owners: ReadonlyMap<string, string>,
+  options: AltitudeLabelOptions = CENTER_LABEL_OPTIONS,
 ): AltitudeLabel[] {
   if (polygons.length === 0) return [];
 
@@ -116,7 +178,7 @@ export function buildAltitudeLabels(
   const lats = polygons.flatMap((p) => p.rings[0]?.map(([, lat]) => lat) ?? []);
   const midLat = (Math.min(...lats) + Math.max(...lats)) / 2;
   const k = Math.cos((midLat * Math.PI) / 180);
-  const project = ([lon, lat]: Pair): Pair => [lon * k, lat];
+  const project = ([lon, lat]: Pair): Pair => [snap(lon * k), snap(lat)];
 
   let pieces: Piece[];
   try {
@@ -124,14 +186,14 @@ export function buildAltitudeLabels(
   } catch (err) {
     // Clipping can fail on degenerate outlines; fall back to one label per polygon.
     console.error('[altitude view] overlay failed, labelling polygons separately', err);
-    pieces = polygons.map((p) => ({ geom: [p.rings.map((ring) => ring.map(project))], members: [p] }));
+    pieces = polygons.map((p) => piece([p.rings.map((ring) => ring.map(project))], [p]));
   }
 
-  return pieces.flatMap((piece) => {
-    const blocks = labelBlocks(piece.members, owners);
-    return piece.geom.flatMap((part) => {
-      const pole = polylabel(part, LABEL_PRECISION);
-      if (pole.distance * NM_PER_DEGREE < MIN_LABEL_RADIUS_NM) return [];
+  return pieces.flatMap((p) => {
+    const blocks = labelBlocks(p.members, owners);
+    return p.geom.flatMap((part) => {
+      const pole = polylabel(part, options.precisionDeg);
+      if (pole.distance * NM_PER_DEGREE < options.minRadiusNm) return [];
       return [{ coord: [pole[0] / k, pole[1]] as Pair, blocks }];
     });
   });

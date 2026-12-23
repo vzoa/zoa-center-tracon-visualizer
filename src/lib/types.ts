@@ -35,7 +35,7 @@ export interface Settings {
     showUncheckedSectors: boolean;
     uncheckedSectorsInVisibleSectorsOnly: boolean;
     followMouse: boolean;
-    /** List the member sectors (with their own altitudes) under each combined center sector. */
+    /** List the member sectors (with their own altitudes) under each combined sector. */
     expandCombinedSectors: boolean;
   };
 }
@@ -89,11 +89,11 @@ export interface CenterAirspaceDisplayState {
 }
 
 /**
- * Center sectors combined onto one controller: `parent` works its own airspace plus every
- * sector in `children`, and they render in the parent's color and visibility. One level only,
- * and a sector belongs to at most one combination.
+ * Sectors of one facility (Center or TRACON) combined onto one controller: `parent` works its
+ * own airspace plus every sector in `children`, and they render in the parent's color and
+ * visibility. One level only, and a sector belongs to at most one combination.
  */
-export interface CenterCombination {
+export interface SectorCombination {
   parent: string;
   children: string[];
 }

@@ -1,8 +1,8 @@
 import {
   AppDisplayState,
   CenterAirspaceDisplayState,
-  CenterCombination,
   CenterAreaDefinition,
+  SectorCombination,
   TRACON_AIRSPACE_CONFIGS,
   TraconAirspaceConfig,
   TraconAirspaceDisplayState,
@@ -10,7 +10,7 @@ import {
   TraconAirportConfig,
   TraconPolyDefinition,
 } from '~/lib/types';
-import { sanitizeCombinations } from '~/lib/centerCombinations';
+import { CENTER_SECTOR_NAMES, sanitizeCombinations, TRACON_SECTOR_NAMES } from '~/lib/sectorCombinations';
 
 /**
  * Compact representation of sector state for URL encoding.
@@ -22,6 +22,7 @@ import { sanitizeCombinations } from '~/lib/centerCombinations';
  * - tc: { areaIdx: configString } - tracon area selectedConfigs (only non-defaults)
  * - bc, sc, oc, jc: top-level configs (only if different from defaults)
  * - cb: { parentSector: [memberSector, ...] } - combined center sectors, by sector name
+ * - tb: { parentSector: [memberSector, ...] } - combined TRACON sectors, by sector name
  */
 interface CompactSectorState {
   c?: Record<number, Record<number, [number, string?]>>; // center
@@ -32,6 +33,13 @@ interface CompactSectorState {
   oc?: string; // oakConfig (only if not 'OAKW')
   jc?: string; // sjcConfig (only if not 'SJCW')
   cb?: Record<string, string[]>; // combined center sectors (only if any)
+  tb?: Record<string, string[]>; // combined TRACON sectors (only if any)
+}
+
+/** Combined sectors of each facility. */
+export interface SectorCombinations {
+  center: readonly SectorCombination[];
+  tracon: readonly SectorCombination[];
 }
 
 /**
@@ -174,7 +182,7 @@ export function encodeStateToURL(
     oakConfig: TraconAirportConfig;
     sjcConfig: TraconAirportConfig;
   },
-  combinations: readonly CenterCombination[] = [],
+  combinations: SectorCombinations = { center: [], tracon: [] },
 ): string {
   const compact: CompactSectorState = {};
 
@@ -244,9 +252,8 @@ export function encodeStateToURL(
     compact.jc = configs.sjcConfig;
   }
 
-  if (combinations.length > 0) {
-    compact.cb = Object.fromEntries(combinations.map((c) => [c.parent, [...c.children]]));
-  }
+  if (combinations.center.length > 0) compact.cb = toCombinationMap(combinations.center);
+  if (combinations.tracon.length > 0) compact.tb = toCombinationMap(combinations.tracon);
 
   // If nothing differs from defaults, return empty string
   if (Object.keys(compact).length === 0) {
@@ -308,10 +315,14 @@ export function decodeStateFromURL(urlParam: string | null): CompactSectorState 
     if (parsed.oc !== undefined && typeof parsed.oc !== 'string') return null;
     if (parsed.jc !== undefined && typeof parsed.jc !== 'string') return null;
 
-    // A malformed combination map drops only the combinations, not the rest of the shared state.
+    // A malformed combination map drops only those combinations, not the rest of the shared state.
     if (parsed.cb !== undefined && !isValidCombinationMap(parsed.cb)) {
-      console.warn('Invalid combined sectors in URL state');
+      console.warn('Invalid combined center sectors in URL state');
       delete parsed.cb;
+    }
+    if (parsed.tb !== undefined && !isValidCombinationMap(parsed.tb)) {
+      console.warn('Invalid combined TRACON sectors in URL state');
+      delete parsed.tb;
     }
 
     return parsed as CompactSectorState;
@@ -348,13 +359,27 @@ export function getURLConfigState(urlState: CompactSectorState | null): URLConfi
   return result;
 }
 
-/**
- * Combined center sectors from decoded URL state. A link without any shares no combinations.
- */
-export function getURLCombinations(urlState: CompactSectorState): CenterCombination[] {
-  return sanitizeCombinations(
-    Object.entries(urlState.cb ?? {}).map(([parent, children]) => ({ parent, children })),
+const toCombinationMap = (combinations: readonly SectorCombination[]): Record<string, string[]> =>
+  Object.fromEntries(combinations.map((c) => [c.parent, [...c.children]]));
+
+const fromCombinationMap = (map: Record<string, string[]> | undefined, sectorNames: ReadonlySet<string>) =>
+  sanitizeCombinations(
+    Object.entries(map ?? {}).map(([parent, children]) => ({ parent, children })),
+    sectorNames,
   );
+
+/**
+ * Combined center and TRACON sectors from decoded URL state. A link without any for a facility
+ * shares none for it.
+ */
+export function getURLCombinations(urlState: CompactSectorState): {
+  center: SectorCombination[];
+  tracon: SectorCombination[];
+} {
+  return {
+    center: fromCombinationMap(urlState.cb, CENTER_SECTOR_NAMES),
+    tracon: fromCombinationMap(urlState.tb, TRACON_SECTOR_NAMES),
+  };
 }
 
 /**

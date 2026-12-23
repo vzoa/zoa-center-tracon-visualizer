@@ -5,6 +5,7 @@ import {
   CenterAirspaceDisplayState,
   TraconAirspaceDisplayState,
   TraconPolyDefinition,
+  TraconSectorDisplayState,
 } from '~/lib/types';
 import { logIfDev } from '~/lib/dev';
 
@@ -33,8 +34,8 @@ export function useLayerManagement(
   displayType: 'center' | 'tracon',
   displayStateStore: AppDisplayState,
   allPolys?: TraconPolyDefinition[],
-  // Center only: combined sectors (parents included) mapped to their parent.
-  centerOwners?: Accessor<ReadonlyMap<string, string>>,
+  // Combined sectors of this facility (parents included) mapped to their parent.
+  owners?: Accessor<ReadonlyMap<string, string>>,
 ) {
   // Create the appropriate initial layers based on type
   const createInitialLayers = (): GeojsonLayer[] => {
@@ -96,12 +97,11 @@ export function useLayerManagement(
 
   // Set up effect to update layers when displayStateStore changes
   createEffect(() => {
+    const ownerMap = owners?.() ?? new Map<string, string>();
     if (displayType === 'center') {
-      const states = centerDisplayStates();
-      updateCenterLayers(states, centerOwners?.() ?? new Map());
+      updateCenterLayers(centerDisplayStates(), ownerMap);
     } else {
-      const states = areaDisplayStates();
-      updateTraconLayers(states);
+      updateTraconLayers(areaDisplayStates(), ownerMap);
     }
   });
 
@@ -133,16 +133,18 @@ export function useLayerManagement(
   };
 
   // Update Tracon layers
-  const updateTraconLayers = (states: TraconAirspaceDisplayState[]) => {
-    const displayFlat = states.flatMap((area) =>
-      area.sectors.map((sector) => ({
-        ...sector,
-        config: area.selectedConfig,
-      })),
+  const updateTraconLayers = (states: TraconAirspaceDisplayState[], owners: ReadonlyMap<string, string>) => {
+    const sectorsByName = new Map<string, TraconSectorDisplayState & { config: string }>(
+      states.flatMap((area) => area.sectors.map((sector) => [sector.name, { ...sector, config: area.selectedConfig }])),
     );
 
-    const displayMap = new Map();
-    displayFlat.forEach((s) => displayMap.set(s.name, s));
+    // A combined sector draws in its parent's color and follows the parent's visibility, but
+    // keeps its own area's config: a member from another area shows that area's polygons.
+    const displayMap = new Map<string, { color: string; isDisplayed: boolean; config: string }>();
+    sectorsByName.forEach((sector, name) => {
+      const owner = sectorsByName.get(owners.get(name) ?? name) ?? sector;
+      displayMap.set(name, { color: owner.color, isDisplayed: owner.isDisplayed, config: sector.config });
+    });
 
     logIfDev('Updating tracon layers', displayMap);
 

@@ -15,12 +15,12 @@ import {
   CenterAirspaceDisplayState,
   AppDisplayState,
   CenterAreaDefinition,
-  CenterCombination,
   FillPaint,
   MountedBaseMapState,
   NorthReference,
   PersistedBaseMapState,
   PopupState,
+  SectorCombination,
   Settings,
   Procedure,
   TraconAirspaceConfig,
@@ -41,7 +41,8 @@ import { BaseMaps } from '~/components/BaseMaps';
 import { BaseMapColorSync } from '~/components/BaseMapColorSync';
 import { StyleSwitchFix } from '~/components/StyleSwitchFix';
 import { GeojsonPolySources } from '~/components/GeojsonPolySources';
-import { GeojsonPolyLayers } from '~/components/GeojsonPolyLayers';
+import { GeojsonPolyLayers, POLYGON_ZORDER_ANCHOR } from '~/components/GeojsonPolyLayers';
+import { ZOrderAnchor } from '~/components/ZOrderAnchor';
 import { SectorDisplayWithControls } from '~/components/SectorDisplayWithControls';
 import { SettingsDialog } from '~/components/SettingsDialog';
 import { GeoJSONFeature, MapMouseEvent } from 'mapbox-gl';
@@ -51,10 +52,15 @@ import { InfoPopup } from '~/components/InfoPopup';
 import { TopMenuBar, OpenMenu } from '~/components/TopMenuBar';
 import { AviationOverlayLayers } from '~/components/AviationOverlayLayers';
 import { ShareButton } from '~/components/ShareButton';
-import { CenterCombinePanel } from '~/components/CenterCombinePanel';
+import { SectorCombinePanel } from '~/components/SectorCombinePanel';
 import { AltitudeViewLabels } from '~/components/AltitudeViewLabels';
 import { AltitudeView } from '~/lib/altitudeView';
-import { buildOwnerMap, sanitizeCombinations } from '~/lib/centerCombinations';
+import {
+  buildOwnerMap,
+  CENTER_SECTOR_NAMES,
+  sanitizeCombinations,
+  TRACON_SECTOR_NAMES,
+} from '~/lib/sectorCombinations';
 import { Combine } from 'lucide-solid';
 import { cn } from '~/lib/utils';
 import { Coord, Route, RouteInput, RouteProcedureEntry } from '~/lib/routeTypes';
@@ -77,6 +83,15 @@ import {
 } from '~/lib/urlState';
 
 const EMPTY_FIX_FEATURES: FixFeature[] = [];
+
+type SidebarTab = 'tracon' | 'center';
+
+/** Map corner tag of each labelled view, naming the map in screenshots. */
+const ALTITUDE_VIEW_TAGS: Record<Exclude<AltitudeView, 'all'>, string> = {
+  low: 'LOW',
+  high: 'HIGH',
+  tracon: 'TRACON',
+};
 
 const createCenterDefaultState = (area: CenterAreaDefinition): CenterAirspaceDisplayState => ({
   name: area.name,
@@ -139,7 +154,7 @@ const App: Component = () => {
 
   const allSources = [...centerSources, ...traconSources];
 
-  const [activeTab, setActiveTab] = createSignal<'tracon' | 'center'>('tracon');
+  const [activeTab, setActiveTab] = createSignal<SidebarTab>('tracon');
 
   // Check for URL state parameter and decode it
   const urlStateParam = getURLStateParam();
@@ -191,17 +206,25 @@ const App: Component = () => {
     setAllStore(urlDisplayState);
   }
 
-  // Combined center sectors live apart from the per-sector display state, so un-combining
-  // restores each sector's own color and visibility. A share link replaces the stored ones
-  // (a link without combinations clears them, like it resets sectors to defaults).
-  const [centerCombinations, setCenterCombinations] = makePersisted(createSignal<CenterCombination[]>([]), {
+  // Combined sectors live apart from the per-sector display state, so un-combining restores
+  // each sector's own color and visibility. A share link replaces the stored ones (a link
+  // without combinations for a facility clears them, like it resets sectors to defaults).
+  const urlCombinations = decodedURLState ? getURLCombinations(decodedURLState) : null;
+  const [centerCombinations, setCenterCombinations] = makePersisted(createSignal<SectorCombination[]>([]), {
     name: 'centerCombinations',
   });
-  setCenterCombinations(
-    decodedURLState ? getURLCombinations(decodedURLState) : sanitizeCombinations(centerCombinations()),
-  );
+  setCenterCombinations(urlCombinations?.center ?? sanitizeCombinations(centerCombinations(), CENTER_SECTOR_NAMES));
+  const [traconCombinations, setTraconCombinations] = makePersisted(createSignal<SectorCombination[]>([]), {
+    name: 'traconCombinations',
+  });
+  setTraconCombinations(urlCombinations?.tracon ?? sanitizeCombinations(traconCombinations(), TRACON_SECTOR_NAMES));
   const centerOwners = createMemo(() => buildOwnerMap(centerCombinations()));
+  const traconOwners = createMemo(() => buildOwnerMap(traconCombinations()));
+  // Center sectors are numbered and TRACON sectors named, so one map holds both for the popup.
+  const sectorOwners = createMemo(() => new Map([...centerOwners(), ...traconOwners()]));
+  // Combines the active tab's facility; closed when the tab changes.
   const [combinePanelOpen, setCombinePanelOpen] = createSignal(false);
+  const activeCombinations = () => (activeTab() === 'center' ? centerCombinations() : traconCombinations());
 
   const [popup, setPopup] = createStore<PopupState>({
     hoveredPolys: [],
@@ -214,8 +237,17 @@ const App: Component = () => {
   const [displayedFixes, setDisplayedFixes] = createSignal<DisplayedFix[]>([]);
   const [displayedRoute, setDisplayedRoute] = createSignal<Route | null>(null);
   const [is3D, setIs3D] = createSignal(false);
-  // Low/High show the checked low or high center sectors, labelled. Session-only, like 3D.
+  // Low/High show the checked low or high center sectors, labelled; TRACON the checked TRACON
+  // sectors. Session-only, like 3D.
   const [altitudeView, setAltitudeView] = createSignal<AltitudeView>('all');
+
+  const selectTab = (tab: SidebarTab) => {
+    if (tab === activeTab()) return;
+    setActiveTab(tab);
+    // Each tab has its own labelled views and combine panel; the other tab's controls are gone.
+    setAltitudeView('all');
+    setCombinePanelOpen(false);
+  };
 
   // Which north points up. Persisted because the viewport (bearing included) is persisted.
   // Only the camera rotates; overlay geometry is always in true coordinates.
@@ -227,8 +259,11 @@ const App: Component = () => {
 
   const setViewMode = (mode: '2d' | '3d') => {
     const newIs3D = mode === '3d';
-    // The Low/High labels are flat; 3D shows every altitude again.
-    if (newIs3D) setAltitudeView('all');
+    // The labelled views are flat; 3D shows every altitude again.
+    if (newIs3D) {
+      setAltitudeView('all');
+      setPopup('vis', false);
+    }
     setIs3D(newIs3D);
     setViewport((v) => ({
       ...v,
@@ -238,7 +273,11 @@ const App: Component = () => {
   };
 
   const changeAltitudeView = (view: AltitudeView) => {
-    if (view !== 'all' && is3D()) setViewMode('2d');
+    if (view !== 'all') {
+      if (is3D()) setViewMode('2d');
+      // `altitudeHover` only runs over the map, so the last popup would stay on the labelled map.
+      setPopup('vis', false);
+    }
     setAltitudeView(view);
   };
 
@@ -248,7 +287,7 @@ const App: Component = () => {
   };
 
   const altitudeHover = (evt: MapMouseEvent) => {
-    // 3D stacks extrusions; Low/High already label every polygon.
+    // 3D stacks extrusions; the labelled views already label every polygon.
     if (is3D() || altitudeView() !== 'all') {
       setPopup('vis', false);
       return;
@@ -592,17 +631,13 @@ const App: Component = () => {
             <div class="flex border-b border-slate-600 mb-2">
               <button
                 class={`px-4 py-2 font-medium ${activeTab() === 'tracon' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-slate-400 hover:text-slate-200'}`}
-                onClick={() => {
-                  setActiveTab('tracon');
-                  // The Low/High control lives on the Center tab and Low/High hide TRACON areas.
-                  setAltitudeView('all');
-                }}
+                onClick={() => selectTab('tracon')}
               >
                 TRACON
               </button>
               <button
                 class={`px-4 py-2 font-medium ${activeTab() === 'center' ? 'text-blue-400 border-b-2 border-blue-400' : 'text-slate-400 hover:text-slate-200'}`}
-                onClick={() => setActiveTab('center')}
+                onClick={() => selectTab('center')}
               >
                 Center
               </button>
@@ -688,6 +723,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="tracon"
+                owners={traconOwners}
                 airspaceGroup={'Area A'}
                 store={allStore}
                 setStore={setAllStore}
@@ -696,6 +732,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="tracon"
+                owners={traconOwners}
                 airspaceGroup={'Area B'}
                 store={allStore}
                 setStore={setAllStore}
@@ -704,6 +741,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="tracon"
+                owners={traconOwners}
                 airspaceGroup={'Area C'}
                 store={allStore}
                 setStore={setAllStore}
@@ -712,6 +750,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="tracon"
+                owners={traconOwners}
                 airspaceGroup={'Area D'}
                 store={allStore}
                 setStore={setAllStore}
@@ -720,6 +759,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="tracon"
+                owners={traconOwners}
                 airspaceGroup={'Area E CA'}
                 airspaceConfigOptions={['SMFS', 'SMFN']}
                 store={allStore}
@@ -728,6 +768,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="tracon"
+                owners={traconOwners}
                 airspaceGroup={'Area E NV'}
                 airspaceConfigOptions={['RNOS', 'RNON']}
                 store={allStore}
@@ -736,6 +777,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="tracon"
+                owners={traconOwners}
                 airspaceGroup={'FAT'}
                 airspaceConfigOptions={['FATS', 'FATN']}
                 store={allStore}
@@ -744,6 +786,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="tracon"
+                owners={traconOwners}
                 airspaceGroup={'RAPCON'}
                 store={allStore}
                 setStore={setAllStore}
@@ -754,7 +797,7 @@ const App: Component = () => {
             <Show when={activeTab() === 'center'}>
               <SectorDisplayWithControls
                 displayType="center"
-                centerOwners={centerOwners}
+                owners={centerOwners}
                 airspaceGroup={'Area North'}
                 store={allStore}
                 setStore={setAllStore}
@@ -762,7 +805,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="center"
-                centerOwners={centerOwners}
+                owners={centerOwners}
                 airspaceGroup={'Area East'}
                 store={allStore}
                 setStore={setAllStore}
@@ -770,7 +813,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="center"
-                centerOwners={centerOwners}
+                owners={centerOwners}
                 airspaceGroup={'Area South'}
                 store={allStore}
                 setStore={setAllStore}
@@ -778,7 +821,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="center"
-                centerOwners={centerOwners}
+                owners={centerOwners}
                 airspaceGroup={'Pac North'}
                 store={allStore}
                 setStore={setAllStore}
@@ -786,7 +829,7 @@ const App: Component = () => {
 
               <SectorDisplayWithControls
                 displayType="center"
-                centerOwners={centerOwners}
+                owners={centerOwners}
                 airspaceGroup={'Pac South'}
                 store={allStore}
                 setStore={setAllStore}
@@ -795,22 +838,39 @@ const App: Component = () => {
           </Section>
         </div>
         <div>
-          <Show when={activeTab() === 'center'}>
-            <div class="flex flex-col items-center gap-2 mb-2">
-              <button
-                class={cn(
-                  'flex items-center gap-1.5 h-8 px-3 text-sm font-medium rounded text-white transition-colors cursor-pointer',
-                  combinePanelOpen() ? 'bg-slate-600 ring-1 ring-blue-400/60' : 'bg-slate-700 hover:bg-slate-600',
-                )}
-                title="Combine center sectors onto one controller"
-                onClick={() => setCombinePanelOpen(!combinePanelOpen())}
-              >
-                <Combine class="w-4 h-4" />
-                Combine sectors
-                <Show when={centerCombinations().length > 0}>
-                  <span class="text-xs text-slate-300">({centerCombinations().length})</span>
-                </Show>
-              </button>
+          <div class="flex flex-col items-center gap-2 mt-4 mb-2">
+            <button
+              class={cn(
+                'flex items-center gap-1.5 h-8 px-3 text-sm font-medium rounded text-white transition-colors cursor-pointer',
+                combinePanelOpen() ? 'bg-slate-600 ring-1 ring-blue-400/60' : 'bg-slate-700 hover:bg-slate-600',
+              )}
+              title={`Combine ${activeTab() === 'center' ? 'center' : 'TRACON'} sectors onto one controller`}
+              onClick={() => setCombinePanelOpen(!combinePanelOpen())}
+            >
+              <Combine class="w-4 h-4" />
+              Combine sectors
+              <Show when={activeCombinations().length > 0}>
+                <span class="text-xs text-slate-300">({activeCombinations().length})</span>
+              </Show>
+            </button>
+            <Show
+              when={activeTab() === 'center'}
+              fallback={
+                <SegmentedToggleButton
+                  variant="sidebar"
+                  options={[
+                    { value: 'all', label: 'All', description: 'all sectors' },
+                    {
+                      value: 'tracon',
+                      label: 'Altitudes',
+                      description: 'altitude map: checked TRACON sectors, labelled',
+                    },
+                  ]}
+                  value={altitudeView()}
+                  onChange={changeAltitudeView}
+                />
+              }
+            >
               <SegmentedToggleButton
                 variant="sidebar"
                 options={[
@@ -821,8 +881,8 @@ const App: Component = () => {
                 value={altitudeView()}
                 onChange={changeAltitudeView}
               />
-            </div>
-          </Show>
+            </Show>
+          </div>
           <Footer />
         </div>
       </div>
@@ -848,15 +908,11 @@ const App: Component = () => {
             oakConfig={oakConfig}
             sjcConfig={sjcConfig}
             centerCombinations={centerCombinations}
+            traconCombinations={traconCombinations}
           />
         </TopMenuBar>
         <div class="grow relative">
-          <InfoPopup
-            popupState={popup}
-            settings={settings}
-            centerOwners={centerOwners}
-            clearLeftPanel={combinePanelOpen()}
-          />
+          <InfoPopup popupState={popup} settings={settings} owners={sectorOwners} clearLeftPanel={combinePanelOpen()} />
 
           <Show when={altitudeView() !== 'all'}>
             <div
@@ -865,18 +921,23 @@ const App: Component = () => {
                 combinePanelOpen() ? 'left-[372px]' : 'left-5',
               )}
             >
-              {altitudeView() === 'low' ? 'LOW' : 'HIGH'}
+              {ALTITUDE_VIEW_TAGS[altitudeView() as Exclude<AltitudeView, 'all'>]}
             </div>
           </Show>
 
-          <Show when={combinePanelOpen()}>
-            <CenterCombinePanel
-              combinations={centerCombinations}
-              setCombinations={(next) => setCenterCombinations(next)}
-              store={allStore}
-              setStore={setAllStore}
-              onClose={() => setCombinePanelOpen(false)}
-            />
+          <Show when={combinePanelOpen() && activeTab()} keyed>
+            {(tab) => (
+              <SectorCombinePanel
+                displayType={tab}
+                combinations={tab === 'center' ? centerCombinations : traconCombinations}
+                setCombinations={(next) =>
+                  tab === 'center' ? setCenterCombinations(next) : setTraconCombinations(next)
+                }
+                store={allStore}
+                setStore={setAllStore}
+                onClose={() => setCombinePanelOpen(false)}
+              />
+            )}
           </Show>
 
           <div class="absolute top-5 right-5 z-50 flex space-x-2">
@@ -921,19 +982,23 @@ const App: Component = () => {
               allPolys={TRACON_POLY_DEFINITIONS}
               is3D={is3D}
               altitudeView={altitudeView}
+              owners={traconOwners}
             />
             <GeojsonPolyLayers
               displayStateStore={allStore}
               type="center"
               is3D={is3D}
               altitudeView={altitudeView}
-              centerOwners={centerOwners}
+              owners={centerOwners}
             />
+            {/* Polygon layers mounted later (new TRACON config, 2D ↔ 3D) insert below this. */}
+            <ZOrderAnchor id={POLYGON_ZORDER_ANCHOR} />
             <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
             <AltitudeViewLabels
               view={altitudeView}
               store={allStore}
               centerOwners={centerOwners}
+              traconOwners={traconOwners}
               isDark={mapStyle().label === 'World Dark'}
             />
           </MapGL>

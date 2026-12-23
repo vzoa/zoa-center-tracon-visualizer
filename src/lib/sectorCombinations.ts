@@ -1,5 +1,5 @@
-import { CENTER_POLY_DEFINITIONS } from '~/lib/config';
-import { CenterCombination } from '~/lib/types';
+import { CENTER_POLY_DEFINITIONS, TRACON_POLY_DEFINITIONS } from '~/lib/config';
+import { SectorCombination } from '~/lib/types';
 
 /**
  * Sector altitudes are in 100s of feet, and vertically stacked sectors meet at a 10 step
@@ -8,16 +8,18 @@ import { CenterCombination } from '~/lib/types';
  */
 export const ALTITUDE_BAND_STEP = 10;
 
-const CENTER_SECTOR_NAMES = new Set(CENTER_POLY_DEFINITIONS.flatMap((a) => a.sectors.map((s) => s.sectorName)));
+export const CENTER_SECTOR_NAMES: ReadonlySet<string> = new Set(
+  CENTER_POLY_DEFINITIONS.flatMap((a) => a.sectors.map((s) => s.sectorName)),
+);
 
-export const CENTER_AREA_BY_SECTOR = new Map(
-  CENTER_POLY_DEFINITIONS.flatMap((a) => a.sectors.map((s) => [s.sectorName, a.name] as const)),
+export const TRACON_SECTOR_NAMES: ReadonlySet<string> = new Set(
+  TRACON_POLY_DEFINITIONS.flatMap((d) => d.polys.sectorConfigs.map((s) => s.sectorName)),
 );
 
 export const compareSectorNames = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
 /** Every sector in a combination (parents included) mapped to its parent. Uncombined sectors are absent. */
-export function buildOwnerMap(combinations: readonly CenterCombination[]): Map<string, string> {
+export function buildOwnerMap(combinations: readonly SectorCombination[]): Map<string, string> {
   const owners = new Map<string, string>();
   for (const c of combinations) {
     owners.set(c.parent, c.parent);
@@ -27,21 +29,22 @@ export function buildOwnerMap(combinations: readonly CenterCombination[]): Map<s
 }
 
 /**
- * Cleans combinations read from localStorage or a share link: drops unknown sectors and
- * malformed entries, and enforces one level with each sector claimed once (first claim wins).
+ * Cleans combinations read from localStorage or a share link: drops sectors not in `sectorNames`
+ * (one facility's sectors) and malformed entries, and enforces one level with each sector
+ * claimed once (first claim wins).
  */
-export function sanitizeCombinations(raw: unknown): CenterCombination[] {
+export function sanitizeCombinations(raw: unknown, sectorNames: ReadonlySet<string>): SectorCombination[] {
   if (!Array.isArray(raw)) return [];
   const claimed = new Set<string>();
-  const result: CenterCombination[] = [];
+  const result: SectorCombination[] = [];
   for (const entry of raw) {
     if (typeof entry !== 'object' || entry === null) continue;
     const { parent, children } = entry as Record<string, unknown>;
-    if (typeof parent !== 'string' || !CENTER_SECTOR_NAMES.has(parent) || claimed.has(parent)) continue;
+    if (typeof parent !== 'string' || !sectorNames.has(parent) || claimed.has(parent)) continue;
     claimed.add(parent);
     const kept: string[] = [];
     for (const child of Array.isArray(children) ? children : []) {
-      if (typeof child !== 'string' || !CENTER_SECTOR_NAMES.has(child) || claimed.has(child)) continue;
+      if (typeof child !== 'string' || !sectorNames.has(child) || claimed.has(child)) continue;
       claimed.add(child);
       kept.push(child);
     }
@@ -50,16 +53,16 @@ export function sanitizeCombinations(raw: unknown): CenterCombination[] {
   return result;
 }
 
-const withoutMember = (combinations: readonly CenterCombination[], sector: string): CenterCombination[] =>
+const withoutMember = (combinations: readonly SectorCombination[], sector: string): SectorCombination[] =>
   combinations.map((c) => (c.children.includes(sector) ? { ...c, children: c.children.filter((s) => s !== sector) } : c));
 
 /** Starts an empty combination owned by `parent`, taking it out of any combination it was a member of. */
-export function addCombination(combinations: readonly CenterCombination[], parent: string): CenterCombination[] {
+export function addCombination(combinations: readonly SectorCombination[], parent: string): SectorCombination[] {
   if (combinations.some((c) => c.parent === parent)) return [...combinations];
   return [...withoutMember(combinations, parent), { parent, children: [] }];
 }
 
-export function removeCombination(combinations: readonly CenterCombination[], parent: string): CenterCombination[] {
+export function removeCombination(combinations: readonly SectorCombination[], parent: string): SectorCombination[] {
   return combinations.filter((c) => c.parent !== parent);
 }
 
@@ -68,10 +71,10 @@ export function removeCombination(combinations: readonly CenterCombination[], pa
  * that is itself a parent brings its members with it and its own combination is dissolved.
  */
 export function addMember(
-  combinations: readonly CenterCombination[],
+  combinations: readonly SectorCombination[],
   parent: string,
   sector: string,
-): CenterCombination[] {
+): SectorCombination[] {
   if (sector === parent || !combinations.some((c) => c.parent === parent)) return [...combinations];
   const absorbed = combinations.find((c) => c.parent === sector)?.children ?? [];
   const incoming = [sector, ...absorbed];
@@ -83,10 +86,10 @@ export function addMember(
 }
 
 export function removeMember(
-  combinations: readonly CenterCombination[],
+  combinations: readonly SectorCombination[],
   parent: string,
   sector: string,
-): CenterCombination[] {
+): SectorCombination[] {
   return combinations.map((c) => (c.parent === parent ? { ...c, children: c.children.filter((s) => s !== sector) } : c));
 }
 
