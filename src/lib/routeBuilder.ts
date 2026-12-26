@@ -1,18 +1,17 @@
-import { fetchAirportInfo } from '~/lib/procedureApi';
+import { AirportProcedurePack, isUnknownAirport, loadAirportProcedures } from '~/lib/procedureApi';
 import { coordPair } from '~/lib/mapGeometry';
 import { parseRoute, ClassifiedToken } from '~/lib/routeParser';
 import {
-  findSidByName,
-  findStarByName,
+  findProcedure,
+  isSameFix,
   latLonTokenToFix,
   parseFixRadialDistance,
-  prefetchArrivals,
-  prefetchDepartures,
   procedureHasTransition,
   resolveAirwaySegment,
   resolveFix,
   resolveSidStar,
   SidStarInput,
+  SidStarResolution,
 } from '~/lib/routeResolver';
 import {
   Coord,
@@ -22,6 +21,7 @@ import {
   RouteInput,
   RouteSegment,
 } from '~/lib/routeTypes';
+import { Procedure } from '~/lib/types';
 
 interface HeadDecision {
   consumedTokens: 0 | 1 | 2;
@@ -50,14 +50,18 @@ const tailTokenStr = (tokens: ClassifiedToken[], tail: TailDecision): string => 
     : tokens[lastIdx].raw;
 };
 
-const detectHead = async (tokens: ClassifiedToken[], departure: string): Promise<HeadDecision> => {
+const detectHead = (tokens: ClassifiedToken[], sids: Procedure[], stars: Procedure[]): HeadDecision => {
   if (tokens.length === 0) return { consumedTokens: 0, sidInput: null };
   const first = tokens[0];
   if (first.raw.includes('.')) {
     const [name, transition] = first.raw.split('.');
+    // The only token can also be `<transition>.<STAR>`, which detectTail handles.
+    if (tokens.length === 1 && !findProcedure(sids, name) && findProcedure(stars, transition)) {
+      return { consumedTokens: 0, sidInput: null };
+    }
     return { consumedTokens: 1, sidInput: { name, transition: transition || null } };
   }
-  const sid = await findSidByName(departure, first.raw);
+  const sid = findProcedure(sids, first.raw);
   if (!sid) return { consumedTokens: 0, sidInput: null };
   if (tokens.length >= 2 && procedureHasTransition(sid, tokens[1].raw)) {
     return { consumedTokens: 2, sidInput: { name: first.raw, transition: tokens[1].raw } };
@@ -65,14 +69,8 @@ const detectHead = async (tokens: ClassifiedToken[], departure: string): Promise
   return { consumedTokens: 1, sidInput: { name: first.raw, transition: null } };
 };
 
-const detectTail = async (
-  tokens: ClassifiedToken[],
-  destination: string,
-  reservedHead: number,
-): Promise<TailDecision> => {
-  if (tokens.length === 0 || tokens.length <= reservedHead - 1) {
-    return { consumedTokens: 0, starInput: null };
-  }
+const detectTail = (tokens: ClassifiedToken[], stars: Procedure[], reservedHead: number): TailDecision => {
+  if (tokens.length <= reservedHead) return { consumedTokens: 0, starInput: null };
   const last = tokens[tokens.length - 1];
   if (last.raw.includes('.')) {
     // STAR convention: <transition>.<STAR>
@@ -82,7 +80,7 @@ const detectTail = async (
       starInput: { name: parts[1] || parts[0], transition: parts[1] ? parts[0] : null },
     };
   }
-  const star = await findStarByName(destination, last.raw);
+  const star = findProcedure(stars, last.raw);
   if (!star) return { consumedTokens: 0, starInput: null };
   const prevIdx = tokens.length - 2;
   // Allow head and tail to co-own the boundary token: a fix published as a
@@ -90,7 +88,7 @@ const detectTail = async (
   // ORRCA1`). Without this, the head greedy-consumes ORRCA and the tail can't
   // see it. With prevIdx == reservedHead - 1, the body slice clamps to empty
   // and SID exit / STAR entry land at the same coord.
-  if (prevIdx >= reservedHead - 1 && procedureHasTransition(star, tokens[prevIdx].raw)) {
+  if (prevIdx >= Math.max(0, reservedHead - 1) && procedureHasTransition(star, tokens[prevIdx].raw)) {
     return {
       consumedTokens: 2,
       starInput: { name: last.raw, transition: tokens[prevIdx].raw },
@@ -99,8 +97,18 @@ const detectTail = async (
   return { consumedTokens: 1, starInput: { name: last.raw, transition: null } };
 };
 
+interface BodyToken extends Pick<ClassifiedToken, 'raw' | 'type'> {
+  /** Has a warning already, so it gives no error when it isn't a known fix. */
+  isUnpublishedTransition?: boolean;
+}
+
+const transitionAsFix = (resolved: SidStarResolution | null): BodyToken[] =>
+  resolved?.transitionFallback && resolved.transition
+    ? [{ raw: resolved.transition, type: 'fix', isUnpublishedTransition: true }]
+    : [];
+
 const resolveBodyToken = async (
-  tok: ClassifiedToken,
+  tok: BodyToken,
   anchor: Coord | null,
 ): Promise<RouteFix | null> => {
   if (tok.type === 'latlon') return latLonTokenToFix(tok.raw);
@@ -108,35 +116,49 @@ const resolveBodyToken = async (
   return resolveFix(tok.raw, anchor);
 };
 
+/** A route with only an endpoint pair: nothing drawn, no procedures. */
+const emptyRoute = (input: RouteInput): Route => ({
+  departure: input.departure,
+  destination: input.destination,
+  raw: input.raw,
+  segments: [],
+  sidProcedure: null,
+  starProcedure: null,
+  sidTransition: null,
+  starTransition: null,
+  sidExitFix: null,
+  starEntryFix: null,
+  errors: [],
+});
+
+/** What to show when `buildRoute` throws, in place of the previous route. */
+export const failedRoute = (input: RouteInput): Route => ({
+  ...emptyRoute(input),
+  errors: [{ token: `${input.departure} to ${input.destination}`, reason: 'Could not build this route' }],
+});
+
+const airportErrors = (airport: string, pack: AirportProcedurePack, coord: Coord | null): RouteError[] => {
+  if (pack.failed.includes('info')) return [{ token: airport, reason: 'Could not load the airport, try again' }];
+  if (isUnknownAirport(pack)) return [{ token: airport, reason: 'Airport is not in the nav data' }];
+  if (!coord) return [{ token: airport, reason: 'Airport has no coordinates' }];
+  return [];
+};
+
 export const buildRoute = async (input: RouteInput): Promise<Route> => {
-  const errors: RouteError[] = [];
-
-  // Kick off all four fetches in parallel. The airport-info cache makes the
-  // fetchAirportInfo calls inside loadAirportProcedures (via prefetch*) free.
-  const depPrefetchP = prefetchDepartures(input.departure);
-  const destPrefetchP = prefetchArrivals(input.destination);
-  const [depResult, destResult] = await Promise.allSettled([
-    fetchAirportInfo(input.departure),
-    fetchAirportInfo(input.destination),
+  const [depPack, destPack] = await Promise.all([
+    loadAirportProcedures(input.departure),
+    loadAirportProcedures(input.destination),
   ]);
-  const depInfo = depResult.status === 'fulfilled' ? depResult.value : null;
-  const destInfo = destResult.status === 'fulfilled' ? destResult.value : null;
-  if (depResult.status === 'rejected') {
-    errors.push({ token: input.departure, reason: 'Could not fetch departure airport info' });
-  }
-  if (destResult.status === 'rejected') {
-    errors.push({ token: input.destination, reason: 'Could not fetch destination airport info' });
-  }
-  await Promise.allSettled([depPrefetchP, destPrefetchP]);
-
-  const departureCoord = depInfo ? coordPair(depInfo) : null;
-  const destinationCoord = destInfo ? coordPair(destInfo) : null;
+  const departureCoord = depPack.info ? coordPair(depPack.info) : null;
+  const destinationCoord = destPack.info ? coordPair(destPack.info) : null;
+  const errors: RouteError[] = [
+    ...airportErrors(input.departure, depPack, departureCoord),
+    ...airportErrors(input.destination, destPack, destinationCoord),
+  ];
 
   if (input.raw.trim() === '' && departureCoord && destinationCoord) {
     return {
-      departure: input.departure,
-      destination: input.destination,
-      raw: input.raw,
+      ...emptyRoute(input),
       segments: [
         {
           kind: 'direct',
@@ -144,25 +166,30 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
           to: airportFix(input.destination, destinationCoord),
         },
       ],
-      sidProcedure: null,
-      starProcedure: null,
-      sidTransition: null,
-      starTransition: null,
-      sidExitFix: null,
-      starEntryFix: null,
       errors,
     };
   }
 
   const { tokens } = parseRoute(input.raw);
+  const sidsFailed = tokens.length > 0 && depPack.failed.includes('sid');
+  const starsFailed = tokens.length > 0 && destPack.failed.includes('star');
+  if (sidsFailed) errors.push({ token: input.departure, reason: 'Could not load SIDs, try again' });
+  if (starsFailed) errors.push({ token: input.destination, reason: 'Could not load STARs, try again' });
 
-  const head = await detectHead(tokens, input.departure);
-  const tail = await detectTail(tokens, input.destination, head.consumedTokens);
+  const head = detectHead(tokens, depPack.sids, destPack.stars);
+  const tail = detectTail(tokens, destPack.stars, head.consumedTokens);
+  const sid = head.sidInput && resolveSidStar(head.sidInput, 'sid', depPack.sids);
+  const star = tail.starInput && resolveSidStar(tail.starInput, 'star', destPack.stars);
 
   const bodyStart = head.consumedTokens;
   // Clamp to empty when head/tail co-own the boundary token (see detectTail).
   const bodyEnd = Math.max(bodyStart, tokens.length - tail.consumedTokens);
-  const bodyTokens = tokens.slice(bodyStart, bodyEnd);
+  // A transition that isn't published may still be a fix on the route (`SSTIK5.EBAYE`).
+  const bodyTokens: BodyToken[] = [
+    ...transitionAsFix(sid),
+    ...tokens.slice(bodyStart, bodyEnd),
+    ...transitionAsFix(star),
+  ];
 
   let sidProcedure: Route['sidProcedure'] = null;
   let sidTransition: string | null = null;
@@ -175,26 +202,27 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
   let nextSegmentDashed = false;
 
   if (head.sidInput) {
-    const resolved = await resolveSidStar(head.sidInput, 'sid', input.departure);
-    if (!resolved) {
-      errors.push({
-        token: headTokenStr(tokens, head),
-        reason: `SID "${head.sidInput.name}" not found at ${input.departure}`,
-      });
-    } else {
-      sidProcedure = resolved.procedure;
-      sidTransition = resolved.transition;
-      sidExitFix = resolved.connectingFix;
-      if (resolved.transitionFallback && head.sidInput.transition) {
+    if (!sid) {
+      if (!sidsFailed) {
         errors.push({
           token: headTokenStr(tokens, head),
-          reason: `Transition "${head.sidInput.transition}" not published for ${head.sidInput.name} — using trunk`,
+          reason: `SID "${head.sidInput.name}" not found at ${input.departure}`,
         });
       }
-      if (resolved.connectingFix) {
-        lastFix = resolved.connectingFix;
-        anchor = { lat: resolved.connectingFix.lat, lon: resolved.connectingFix.lon };
-        nextSegmentDashed = resolved.endsWithVector;
+    } else {
+      sidProcedure = sid.procedure;
+      sidTransition = sid.transition;
+      sidExitFix = sid.connectingFix;
+      if (sid.transitionFallback) {
+        errors.push({
+          token: headTokenStr(tokens, head),
+          reason: `Transition "${sid.transition}" is not published for ${head.sidInput.name}`,
+        });
+      }
+      if (sid.connectingFix) {
+        lastFix = sid.connectingFix;
+        anchor = { lat: sid.connectingFix.lat, lon: sid.connectingFix.lon };
+        nextSegmentDashed = sid.endsWithVector;
       } else {
         // Radar-vectors-only SID (SFO4, GAPP7, OAK6 …): no published exit fix.
         // The dep-airport seed below + dashed flag bridges to the first fix.
@@ -299,7 +327,14 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
 
     const fix = await resolveBodyToken(tok, anchor);
     if (!fix) {
-      errors.push({ token: tok.raw, reason: `Could not resolve ${tok.type}` });
+      if (!tok.isUnpublishedTransition) {
+        errors.push({ token: tok.raw, reason: `Could not resolve ${tok.type}` });
+      }
+      i += 1;
+      continue;
+    }
+    // Already there, e.g. PORTE in `SSTIK5 PORTE`: the SID ends at it.
+    if (lastFix && isSameFix(lastFix, fix)) {
       i += 1;
       continue;
     }
@@ -322,31 +357,28 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
   let starTransition: string | null = null;
   let starEntryFix: RouteFix | null = null;
   if (tail.starInput) {
-    const resolved = await resolveSidStar(tail.starInput, 'star', input.destination);
-    if (!resolved) {
-      errors.push({
-        token: tailTokenStr(tokens, tail),
-        reason: `STAR "${tail.starInput.name}" not found at ${input.destination}`,
-      });
-    } else {
-      starProcedure = resolved.procedure;
-      starTransition = resolved.transition;
-      starEntryFix = resolved.connectingFix;
-      if (resolved.transitionFallback && tail.starInput.transition) {
+    if (!star) {
+      if (!starsFailed) {
         errors.push({
           token: tailTokenStr(tokens, tail),
-          reason: `Transition "${tail.starInput.transition}" not published for ${tail.starInput.name} — using trunk`,
+          reason: `STAR "${tail.starInput.name}" not found at ${input.destination}`,
         });
       }
-      if (
-        lastFix &&
-        resolved.connectingFix &&
-        lastFix.identifier !== resolved.connectingFix.identifier
-      ) {
+    } else {
+      starProcedure = star.procedure;
+      starTransition = star.transition;
+      starEntryFix = star.connectingFix;
+      if (star.transitionFallback) {
+        errors.push({
+          token: tailTokenStr(tokens, tail),
+          reason: `Transition "${star.transition}" is not published for ${tail.starInput.name}`,
+        });
+      }
+      if (lastFix && star.connectingFix && !isSameFix(lastFix, star.connectingFix)) {
         segments.push({
           kind: 'direct',
           from: lastFix,
-          to: resolved.connectingFix,
+          to: star.connectingFix,
           dashed: nextSegmentDashed,
         });
         nextSegmentDashed = false;
@@ -367,9 +399,7 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
   }
 
   return {
-    departure: input.departure,
-    destination: input.destination,
-    raw: input.raw,
+    ...emptyRoute(input),
     segments,
     sidProcedure,
     starProcedure,

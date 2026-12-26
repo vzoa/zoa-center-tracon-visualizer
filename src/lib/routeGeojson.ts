@@ -1,4 +1,5 @@
 import {
+  continuousLon,
   distanceBetween,
   FixFeature,
   greatCircleCoords,
@@ -68,10 +69,12 @@ export const buildRouteGeometry = (route: Route): RouteGeometry => {
       // segments between consecutive fixes approximate the great circle well.
       const validFixes = segment.fixes.filter((f) => isValidCoord(f.lat, f.lon));
       if (validFixes.length < 2) continue;
-      lineSegments.push({
-        coords: validFixes.map((f) => [f.lon, f.lat] as [number, number]),
-        dashed: false,
-      });
+      const coords: [number, number][] = [];
+      for (const f of validFixes) {
+        const previous = coords[coords.length - 1];
+        coords.push([previous ? continuousLon(f.lon, previous[0]) : f.lon, f.lat]);
+      }
+      lineSegments.push({ coords, dashed: false });
       for (const f of validFixes) addFix(f);
     }
   }

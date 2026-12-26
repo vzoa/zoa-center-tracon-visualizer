@@ -238,6 +238,7 @@ export type LegType =
   | 'HeadingToIntercept'
   | 'HeadingToDme'
   | 'ConstantRadiusArc'
+  | 'ArcToFix'
   | 'SingleCircuitTermination'
   | 'Turn';
 
@@ -302,12 +303,16 @@ export interface ProcedureDisplayState {
 
 export interface ProcedureSubsection {
   isExpanded: boolean;
+  /** The request failed, so `items` is empty although the airport may have procedures. */
+  loadFailed: boolean;
   items: ProcedureDisplayState[];
 }
 
 export interface AirportSection {
   id: string;
   isExpanded: boolean;
+  /** Magnetic courses are then drawn as if they were true. */
+  variationFailed: boolean;
   subsections: {
     sids: ProcedureSubsection;
     stars: ProcedureSubsection;

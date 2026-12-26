@@ -65,7 +65,7 @@ import {
 import { Combine } from 'lucide-solid';
 import { cn } from '~/lib/utils';
 import { Coord, Route, RouteInput, RouteProcedureEntry } from '~/lib/routeTypes';
-import { buildRoute } from '~/lib/routeBuilder';
+import { buildRoute, failedRoute } from '~/lib/routeBuilder';
 import { procedureKey } from '~/lib/procedureGeojson';
 import { buildProcedureOverlays, buildRouteOverlay, filterProcedureForRoute, Overlay } from '~/lib/overlay';
 import { DisplayedFix, FixCandidate } from '~/lib/fixesTypes';
@@ -412,6 +412,8 @@ const App: Component = () => {
     } catch (err) {
       if (myEpoch !== routeSubmitEpoch) return;
       console.error('[route] build failed', err);
+      setRouteProcedures([]);
+      setDisplayedRoute(failedRoute(input));
     }
   };
 

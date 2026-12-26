@@ -3,10 +3,18 @@ import { isValidCoord } from '~/lib/mapGeometry';
 import { AirportInfo, Procedure, ProcedureKind } from '~/lib/types';
 
 export interface AirportProcedurePack {
+  /** Null when navdata doesn't know the airport, or when `failed` contains `info`. */
+  info: AirportInfo | null;
   sids: Procedure[];
   stars: Procedure[];
   apps: Procedure[];
+  /** Requests that failed, 404s excluded. What they would have filled is empty. */
+  failed: (ProcedureKind | 'info')[];
 }
+
+/** Navdata answers procedure requests for an unknown airport with empty lists, not a 404. */
+export const isUnknownAirport = (pack: AirportProcedurePack): boolean =>
+  pack.info === null && !pack.failed.includes('info');
 
 const RUNWAY_RE = /^RW(\d{1,2})([A-Z]?)$/;
 
@@ -53,7 +61,10 @@ export const fetchAirportInfo = (airport: string): Promise<AirportInfo | null> =
   const promise = (async (): Promise<AirportInfo | null> => {
     if (!isValidNavdataIdentifier(airport)) return null;
     const response = await fetch(navdataAirportUrl(airport));
-    if (!response.ok) return null;
+    if (!response.ok) {
+      if (response.status === 404) return null;
+      throw new Error(`Failed to fetch airport info for ${airport}`);
+    }
     const raw = await response.json();
     return {
       identifier: typeof raw.identifier === 'string' ? raw.identifier : airport,
@@ -156,10 +167,8 @@ export const annotateSidRunwayOrigins = (
   }
 };
 
-export const applyAirportProcedureAnnotations = (
-  pack: AirportProcedurePack,
-  info: AirportInfo | null,
-): void => {
+export const applyAirportProcedureAnnotations = (pack: AirportProcedurePack): void => {
+  const { info } = pack;
   annotateSidRunwayOrigins(pack.sids, runwayCoordsFromApproaches(pack.apps));
   const magneticCorrection =
     info && info.courseType === 'Magnetic' && info.variation !== null ? info.variation : undefined;
@@ -178,23 +187,27 @@ export const loadAirportProcedures = (airport: string): Promise<AirportProcedure
       fetchProcedures('app', airport),
       fetchAirportInfo(airport),
     ]);
-    if (
-      sidResult.status === 'rejected' &&
-      starResult.status === 'rejected' &&
-      appResult.status === 'rejected'
-    ) {
-      throw new Error(`No procedures found for ${airport}`);
-    }
+    const failed: AirportProcedurePack['failed'] = [];
+    if (sidResult.status === 'rejected') failed.push('sid');
+    if (starResult.status === 'rejected') failed.push('star');
+    if (appResult.status === 'rejected') failed.push('app');
+    if (infoResult.status === 'rejected') failed.push('info');
     const pack: AirportProcedurePack = {
+      info: infoResult.status === 'fulfilled' ? infoResult.value : null,
       sids: sidResult.status === 'fulfilled' ? sidResult.value : [],
       stars: starResult.status === 'fulfilled' ? starResult.value : [],
       apps: appResult.status === 'fulfilled' ? appResult.value : [],
+      failed,
     };
-    const info = infoResult.status === 'fulfilled' ? infoResult.value : null;
-    applyAirportProcedureAnnotations(pack, info);
+    applyAirportProcedureAnnotations(pack);
     return pack;
   })();
-  promise.catch(() => airportProceduresCache.delete(airport));
+  // Keep only complete packs, so the next call tries again. A pack without the airport info counts
+  // as incomplete: its magnetic courses would be drawn uncorrected.
+  promise.then(
+    (pack) => pack.failed.length > 0 && airportProceduresCache.delete(airport),
+    () => airportProceduresCache.delete(airport),
+  );
   airportProceduresCache.set(airport, promise);
   return promise;
 };

@@ -8,11 +8,13 @@ import {
   bearingBetween,
   destinationPoint,
   distanceBetween,
+  dmeArc,
   FixFeature,
   generateArcPoints,
   isValidCoord,
   LineSegment,
   manualLegTip,
+  radiusToFixArc,
   runwayHeading,
   SequenceGeometry,
   toTrue,
@@ -63,6 +65,19 @@ const flushSegment = (
   if (coords.length >= 2) segments.push({ coords: [...coords], dashed });
 };
 
+/** The vertices between two consecutive fixes when the leg to the second one is curved. */
+const curvedLegCoords = (
+  from: Point | undefined,
+  to: Point & { latitude: number; longitude: number },
+  magneticCorrection: number,
+): [number, number][] => {
+  if (!from || !hasCoords(from)) return [];
+  const course = toTrue(to.course, magneticCorrection);
+  if (to.legType === 'ConstantRadiusArc') return radiusToFixArc(from, to, course);
+  if (to.legType === 'ArcToFix') return dmeArc(from, to, course);
+  return [];
+};
+
 export const buildSequenceGeometry = (
   sequence: Sequence,
   kind: ProcedureKind,
@@ -86,7 +101,7 @@ export const buildSequenceGeometry = (
     isAtRunwayOrigin = true;
   }
 
-  for (const point of sequence.points) {
+  for (const [index, point] of sequence.points.entries()) {
     if (kind === 'app' && isMissedApproachBoundary(point)) {
       if (isRunwayThreshold(point) && hasCoords(point)) {
         currentCoords.push([point.longitude, point.latitude]);
@@ -182,7 +197,7 @@ export const buildSequenceGeometry = (
           }
         }
       }
-      currentCoords.push(coord);
+      currentCoords.push(...curvedLegCoords(sequence.points[index - 1], point, magneticCorrection), coord);
     }
 
     fixFeatures.push({

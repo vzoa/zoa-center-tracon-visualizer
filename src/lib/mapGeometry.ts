@@ -114,6 +114,55 @@ export const generateArcPoints = (
   return { coords, end: pos };
 };
 
+/** Degrees of turn from one bearing to another, right positive, between -180 and 180. */
+export const signedAngle = (from: number, to: number): number => ((to - from + 540) % 360) - 180;
+
+type LatLon = { latitude: number; longitude: number };
+
+const MIN_ARC_TURN_DEG = 2;
+const MAX_ARC_TURN_DEG = 330;
+const ARC_DEG_PER_STEP = 5;
+
+/**
+ * The [lon, lat] vertices of a circular arc between two points, without the points themselves.
+ * `turnDeg` is the change in track along the arc, right positive. Empty (a straight line) when it
+ * hardly turns, or turns more than a real leg does.
+ */
+const arcBetween = (from: LatLon, to: LatLon, turnDeg: number): [number, number][] => {
+  const turn = Math.abs(turnDeg);
+  if (turn < MIN_ARC_TURN_DEG || turn > MAX_ARC_TURN_DEG) return [];
+  const side = Math.sign(turnDeg);
+  const chord = distanceBetween(from.latitude, from.longitude, to.latitude, to.longitude);
+  const radius = chord / (2 * Math.sin((turn * Math.PI) / 360));
+  const chordBearing = bearingBetween(from.latitude, from.longitude, to.latitude, to.longitude);
+  const startTrack = chordBearing - turnDeg / 2;
+  const center = destinationPoint(from.latitude, from.longitude, startTrack + side * 90, radius);
+  const steps = Math.ceil(turn / ARC_DEG_PER_STEP);
+  return Array.from({ length: steps - 1 }, (_, i) => {
+    const bearing = startTrack - side * 90 + (turnDeg * (i + 1)) / steps;
+    const p = destinationPoint(center.latitude, center.longitude, bearing, radius);
+    return [p.longitude, p.latitude];
+  });
+};
+
+/** A `ConstantRadiusArc` leg (RF). Its course is the track at the end of the arc. */
+export const radiusToFixArc = (from: LatLon, to: LatLon, courseTrue: number): [number, number][] => {
+  const chordAtEnd = bearingBetween(to.latitude, to.longitude, from.latitude, from.longitude) + 180;
+  return arcBetween(from, to, 2 * signedAngle(chordAtEnd % 360, courseTrue));
+};
+
+/**
+ * An `ArcToFix` leg (AF), a DME arc. Its course is the station's radial through the START of the
+ * arc, so the arc starts at a right angle to it, toward `to`. Navdata doesn't document
+ * this or give the station. It follows from the data: where two such legs follow each other, their
+ * tracks then line up within 7 degrees.
+ */
+export const dmeArc = (from: LatLon, to: LatLon, radialTrue: number): [number, number][] => {
+  const chordBearing = bearingBetween(from.latitude, from.longitude, to.latitude, to.longitude);
+  const side = Math.sign(signedAngle(radialTrue, chordBearing)) || 1;
+  return arcBetween(from, to, 2 * signedAngle((radialTrue + side * 90 + 360) % 360, chordBearing));
+};
+
 export interface ManualLegTip {
   prev: { latitude: number; longitude: number };
   tip: { latitude: number; longitude: number };
@@ -153,6 +202,13 @@ export const manualLegTip = (
     straightDist,
   );
   return { prev, tip, arc, courseTrue };
+};
+
+/** Shifts a longitude by full turns so a line from `previous` takes the short way around. */
+export const continuousLon = (lon: number, previous: number): number => {
+  while (lon - previous > 180) lon -= 360;
+  while (lon - previous < -180) lon += 360;
+  return lon;
 };
 
 // Mapbox draws LineStrings as straight pixel lines between projected vertices,
@@ -202,10 +258,7 @@ export const greatCircleCoords = (
     const z = f * z1 + g * z2;
     const lat = (Math.atan2(z, Math.sqrt(x * x + y * y)) * 180) / Math.PI;
     let lon = (Math.atan2(y, x) * 180) / Math.PI;
-    if (prevLon !== null) {
-      while (lon - prevLon > 180) lon -= 360;
-      while (lon - prevLon < -180) lon += 360;
-    }
+    if (prevLon !== null) lon = continuousLon(lon, prevLon);
     coords.push([lon, lat]);
     prevLon = lon;
   }

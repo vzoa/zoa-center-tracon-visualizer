@@ -8,6 +8,9 @@ export const isTrunkTransition = (
   procedureIdentifier: string,
 ): boolean => !t || t === '' || t === procedureIdentifier || t === 'ALL';
 
+/** A sequence for one runway, such as `RW28R` or `RW01B` (B: both parallels). */
+export const isRunwayTransition = (t: string | null | undefined): boolean => !!t && /^RW\d/.test(t);
+
 // True when the sequence belongs to a route's path: trunk, per-runway (RWnn),
 // or the chosen transition. Sibling transitions are excluded so the map shows
 // only the path the route actually flies — the full procedure renders only
@@ -19,6 +22,6 @@ export const isRouteRelevantSequence = (
 ): boolean => {
   const t = seq.transition;
   if (isTrunkTransition(t, procedureIdentifier)) return true;
-  if (t && /^RW\d/.test(t)) return true;
+  if (isRunwayTransition(t)) return true;
   return chosenTransition !== null && t === chosenTransition;
 };

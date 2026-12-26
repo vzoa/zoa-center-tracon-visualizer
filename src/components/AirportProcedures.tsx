@@ -8,20 +8,21 @@ import {
   ProcedureSubsection,
 } from '~/lib/types';
 import { createStore, produce } from 'solid-js/store';
-import { loadAirportProcedures } from '~/lib/procedureApi';
+import { isUnknownAirport, loadAirportProcedures } from '~/lib/procedureApi';
 
 interface AirportProceduresProps {
   onProcedureToggle: (procedure: Procedure, isDisplayed: boolean) => void;
 }
 
-const SUBSECTION_ORDER: { key: 'sids' | 'stars' | 'apps'; kind: ProcedureKind; label: string; empty: string }[] = [
-  { key: 'sids', kind: 'sid', label: 'SIDs', empty: 'No SIDs published.' },
-  { key: 'stars', kind: 'star', label: 'STARs', empty: 'No STARs published.' },
-  { key: 'apps', kind: 'app', label: 'APPs', empty: 'No approaches published.' },
+const SUBSECTION_ORDER: { key: 'sids' | 'stars' | 'apps'; kind: ProcedureKind; label: string; name: string }[] = [
+  { key: 'sids', kind: 'sid', label: 'SIDs', name: 'SIDs' },
+  { key: 'stars', kind: 'star', label: 'STARs', name: 'STARs' },
+  { key: 'apps', kind: 'app', label: 'APPs', name: 'approaches' },
 ];
 
-const buildSubsection = (procedures: Procedure[]): ProcedureSubsection => ({
+const buildSubsection = (procedures: Procedure[], loadFailed: boolean): ProcedureSubsection => ({
   isExpanded: false,
+  loadFailed,
   items: procedures.map((p) => ({ id: p.identifier, isDisplayed: false, procedure: p })),
 });
 
@@ -49,17 +50,27 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
     setIsLoading(true);
 
     try {
-      const { sids, stars, apps } = await loadAirportProcedures(airport);
+      const pack = await loadAirportProcedures(airport);
+      const { sids, stars, apps, failed } = pack;
+      if (SUBSECTION_ORDER.every(({ kind }) => failed.includes(kind))) {
+        setError(`Could not load procedures for ${airport}, try again`);
+        return;
+      }
+      if (isUnknownAirport(pack) && failed.length === 0 && [sids, stars, apps].every((l) => l.length === 0)) {
+        setError(`${airport} is not in the nav data`);
+        return;
+      }
 
       setAirportSections(
         produce((sections) => {
           sections.push({
             id: airport,
             isExpanded: true,
+            variationFailed: failed.includes('info'),
             subsections: {
-              sids: buildSubsection(sids),
-              stars: buildSubsection(stars),
-              apps: buildSubsection(apps),
+              sids: buildSubsection(sids, failed.includes('sid')),
+              stars: buildSubsection(stars, failed.includes('star')),
+              apps: buildSubsection(apps, failed.includes('app')),
             },
           });
         }),
@@ -186,6 +197,12 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
               </div>
               <Show when={section.isExpanded}>
                 <div class="mt-3 space-y-2 pl-4">
+                  <Show when={section.variationFailed}>
+                    <p class="text-red-400 text-xs">
+                      Could not load the magnetic variation, so headings and curved legs are drawn in the wrong
+                      direction. Remove the airport and add it again to retry.
+                    </p>
+                  </Show>
                   <For each={SUBSECTION_ORDER}>
                     {(sub) => {
                       const subsection = section.subsections[sub.key];
@@ -204,14 +221,26 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
                             </svg>
                             <span class="text-sm font-semibold">
-                              {sub.label} ({subsection.items.length})
+                              {sub.label}{' '}
+                              <Show
+                                when={!subsection.loadFailed}
+                                fallback={<span class="text-red-400">(failed)</span>}
+                              >
+                                ({subsection.items.length})
+                              </Show>
                             </span>
                           </button>
                           <Show when={subsection.isExpanded}>
                             <div class="mt-1 space-y-1 pl-5">
                               <Show
                                 when={subsection.items.length > 0}
-                                fallback={<p class="text-slate-400 text-xs italic">{sub.empty}</p>}
+                                fallback={
+                                  <p class="text-slate-400 text-xs italic">
+                                    {subsection.loadFailed
+                                      ? `Could not load ${sub.name}. Remove the airport and add it again to retry.`
+                                      : `No ${sub.name} published.`}
+                                  </p>
+                                }
                               >
                                 <For each={subsection.items}>
                                   {(item) => (
