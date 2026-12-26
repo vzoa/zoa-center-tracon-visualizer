@@ -1,6 +1,6 @@
 import { makePersisted } from '@solid-primitives/storage';
 import { Accessor, batch, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
-import { BEARING_3D_OFFSET, DEFAULT_SETTINGS } from '~/lib/defaults';
+import { BEARING_3D_OFFSET, DEFAULT_SETTINGS, PITCH_3D } from '~/lib/defaults';
 import { Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui-core';
 import { MapStyleSelector } from '~/components/MapStyleSelector';
 import { createStore, produce } from 'solid-js/store';
@@ -30,7 +30,7 @@ import {
 } from '~/lib/types';
 import { Checkbox } from '~/components/ui-core/Checkbox';
 import { Footer } from '~/components/Footer';
-import { MapReset } from '~/components/MapReset';
+import { MapReset, sameAngles } from '~/components/MapReset';
 import { SegmentedToggleButton } from '~/components/SegmentedToggleButton';
 
 // Mapbox
@@ -45,7 +45,7 @@ import { GeojsonPolyLayers, POLYGON_ZORDER_ANCHOR } from '~/components/GeojsonPo
 import { ZOrderAnchor } from '~/components/ZOrderAnchor';
 import { SectorDisplayWithControls } from '~/components/SectorDisplayWithControls';
 import { SettingsDialog } from '~/components/SettingsDialog';
-import { GeoJSONFeature, MapMouseEvent } from 'mapbox-gl';
+import type { GeoJSONFeature, Map as MapboxMap, MapMouseEvent } from 'mapbox-gl';
 import { getUniqueLayers, isTransparentFill, getGeojsonSources } from '~/lib/geojson';
 import { logIfDev } from '~/lib/dev';
 import { InfoPopup } from '~/components/InfoPopup';
@@ -279,7 +279,61 @@ const App: Component = () => {
     storage,
   });
   const northBearing = () => bearingOf(northReference());
-  const defaultViewport = createMemo(() => ({ ...DEFAULT_VIEWPORT, bearing: northBearing() }));
+  const cameraAngles = () => ({
+    pitch: is3D() ? PITCH_3D : 0,
+    bearing: northBearing() + (is3D() ? BEARING_3D_OFFSET : 0),
+  });
+  const defaultViewport = createMemo(() => ({ ...DEFAULT_VIEWPORT, ...cameraAngles() }));
+
+  // 3D isn't saved, so a view saved in 3D starts flat. A flat map keeps its rotation.
+  if (viewport().pitch) setViewport((v) => ({ ...v, ...cameraAngles() }));
+
+  let map: MapboxMap | undefined;
+  /** Where the camera move that the app started ends, while it runs or waits for the map to load. */
+  let cameraTarget: Viewport | null = null;
+  /** The angles of a move that the user interrupted. Without them, 3D or Mag N would be only half applied. */
+  let unfinishedAngles: Pick<Viewport, 'pitch' | 'bearing'> | null = null;
+
+  /**
+   * Moves the camera, also while it is moving: a change made during an earlier move is added to
+   * where that one was going. Call it from event handlers, not from effects. It doesn't go through
+   * MapGL's `viewport`, because solid-map-gl ignores that while the map moves, and never stops
+   * applying it when the system asks for reduced motion.
+   */
+  const moveCamera = (change: Partial<Viewport>) => {
+    const target = { ...(cameraTarget ?? { ...viewport(), ...unfinishedAngles }), ...change };
+    cameraTarget = null;
+    unfinishedAngles = null;
+    map?.flyTo(target);
+    cameraTarget = !map || map.isMoving() ? target : null;
+  };
+
+  const handleMapLoad = (evt: { target: MapboxMap }) => {
+    map = evt.target;
+    if (cameraTarget) moveCamera({});
+  };
+
+  // Waits until the drag or zoom that interrupted the move is over: starting a move would cancel it.
+  // `:active` is a mouse button held on the map, which isn't a movement yet.
+  let finishTimer: ReturnType<typeof setTimeout> | undefined;
+  const finishAnglesWhenStill = () => {
+    clearTimeout(finishTimer);
+    finishTimer = setTimeout(() => {
+      if (!unfinishedAngles || !map) return;
+      if (map.isMoving() || map.getCanvasContainer().matches(':active')) finishAnglesWhenStill();
+      else moveCamera({});
+    }, 250);
+  };
+
+  const handleViewportChange = (v: Viewport) => {
+    setViewport(v);
+    if (v.inTransit) return;
+    if (cameraTarget && !sameAngles(v, cameraTarget)) {
+      unfinishedAngles = { pitch: cameraTarget.pitch, bearing: cameraTarget.bearing };
+    }
+    cameraTarget = null;
+    if (unfinishedAngles) finishAnglesWhenStill();
+  };
 
   const setViewMode = (mode: '2d' | '3d') => {
     const newIs3D = mode === '3d';
@@ -289,11 +343,7 @@ const App: Component = () => {
       setPopup('vis', false);
     }
     setIs3D(newIs3D);
-    setViewport((v) => ({
-      ...v,
-      pitch: newIs3D ? 50 : 0,
-      bearing: northBearing() + (newIs3D ? BEARING_3D_OFFSET : 0),
-    }));
+    moveCamera(cameraAngles());
   };
 
   const changeAltitudeView = (view: AltitudeView) => {
@@ -307,7 +357,7 @@ const App: Component = () => {
 
   const changeNorthReference = (north: NorthReference) => {
     setNorthReference(north);
-    setViewport((v) => ({ ...v, bearing: northBearing() + (is3D() ? BEARING_3D_OFFSET : 0) }));
+    moveCamera({ bearing: cameraAngles().bearing });
   };
 
   const altitudeHover = (evt: MapMouseEvent) => {
@@ -973,7 +1023,11 @@ const App: Component = () => {
 
           <Show when={!embedView}>
             <div class="absolute top-5 right-5 z-50 flex space-x-2">
-              <MapReset viewport={viewport()} setViewport={setViewport} defaultViewport={defaultViewport()} />
+              <MapReset
+                viewport={viewport()}
+                defaultViewport={defaultViewport()}
+                onReset={() => moveCamera(defaultViewport())}
+              />
               <SegmentedToggleButton
                 options={[
                   { value: 'true', label: 'True N', description: 'true north up' },
@@ -999,7 +1053,8 @@ const App: Component = () => {
               style: mapStyle().value,
             }}
             viewport={viewport()}
-            onViewportChange={setViewport}
+            onViewportChange={handleViewportChange}
+            onLoad={handleMapLoad}
             class="h-full w-full"
             debug={!!DEV}
             onMouseMove={altitudeHover}

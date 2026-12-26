@@ -11,6 +11,8 @@ export const DEFAULT_MAP_STYLE: MapStyle = {
   disabled: false,
 };
 
+/** Tilt of the map in 3D mode. */
+export const PITCH_3D = 50;
 /** Extra bearing applied on top of the north reference when the map is in 3D mode. */
 export const BEARING_3D_OFFSET = -15;
 
