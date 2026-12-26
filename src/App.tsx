@@ -188,20 +188,18 @@ const App: Component = () => {
     areaDisplayStates: TRACON_POLY_DEFINITIONS.map((p) => createTraconDefaultState(p.polys)),
   };
 
-  // Invalidate persisted state if area names don't match current config
-  // (handles renames without requiring users to clear localStorage)
+  // Invalidate persisted state if area or sector names don't match current config
+  // (handles added and renamed sectors without requiring users to clear localStorage)
   const storedDisplay = storage.getItem('currentDisplay');
   if (storedDisplay) {
     try {
       const parsed = JSON.parse(storedDisplay) as AppDisplayState;
-      const expectedCenterNames = CENTER_POLY_DEFINITIONS.map((a) => a.name);
-      const expectedTraconNames = TRACON_POLY_DEFINITIONS.map((p) => p.polys.name);
-      const storedCenterNames = parsed.centerDisplayStates?.map((s) => s.name) ?? [];
-      const storedTraconNames = parsed.areaDisplayStates?.map((s) => s.name) ?? [];
+      const namesOf = (areas: { name: string; sectors: { name: string }[] }[]) =>
+        JSON.stringify(areas.map((a) => [a.name, a.sectors.map((s) => s.name)]));
 
       if (
-        expectedCenterNames.some((name, i) => storedCenterNames[i] !== name) ||
-        expectedTraconNames.some((name, i) => storedTraconNames[i] !== name)
+        namesOf(parsed.centerDisplayStates) !== namesOf(defaultDisplayState.centerDisplayStates) ||
+        namesOf(parsed.areaDisplayStates) !== namesOf(defaultDisplayState.areaDisplayStates)
       ) {
         storage.removeItem('currentDisplay');
       }

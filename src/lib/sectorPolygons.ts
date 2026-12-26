@@ -14,7 +14,7 @@ export interface TraconPolygon extends SectorPolygon {
 const MIN_RING_POSITIONS = 4;
 
 /**
- * The polygons of a feature's geometry. Degenerate rings are dropped: the TRACON data has a
+ * The polygons of a feature's geometry. Degenerate rings are dropped: the TRACON data once had a
  * polygon with an empty ring, which polygon-clipping rejects. A polygon whose outer ring is
  * degenerate is dropped whole rather than letting a hole stand in for it.
  */
