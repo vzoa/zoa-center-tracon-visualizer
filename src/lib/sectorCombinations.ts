@@ -1,4 +1,4 @@
-import { CENTER_POLY_DEFINITIONS, TRACON_POLY_DEFINITIONS } from '~/lib/config';
+import { CENTER_POLY_DEFINITIONS, COMMON_TRACON_COMBINATIONS, TRACON_POLY_DEFINITIONS } from '~/lib/config';
 import { SectorCombination } from '~/lib/types';
 
 /**
@@ -91,6 +91,44 @@ export function removeMember(
   sector: string,
 ): SectorCombination[] {
   return combinations.map((c) => (c.parent === parent ? { ...c, children: c.children.filter((s) => s !== sector) } : c));
+}
+
+const COMMON_CHILDREN: ReadonlySet<string> = new Set(COMMON_TRACON_COMBINATIONS.flatMap((c) => c.children));
+
+/** Whether every common combination is in place, whichever sector owns it. */
+export function areCommonSectorsCombined(combinations: readonly SectorCombination[]): boolean {
+  const owners = buildOwnerMap(combinations);
+  return COMMON_TRACON_COMBINATIONS.every(({ parent, children }) =>
+    children.every((child) => owners.has(child) && owners.get(child) === owners.get(parent)),
+  );
+}
+
+/**
+ * Puts the children of each common combination onto the sector that works its parent, which is
+ * another sector if the parent is itself combined. Other combinations stay.
+ */
+export function combineCommonSectors(combinations: readonly SectorCombination[]): SectorCombination[] {
+  let next = [...combinations];
+  for (const { parent, children } of COMMON_TRACON_COMBINATIONS) {
+    for (const child of children) {
+      const owner = buildOwnerMap(next).get(parent) ?? parent;
+      next = addMember(addCombination(next, owner), owner, child);
+    }
+  }
+  return next;
+}
+
+/**
+ * Takes the children of the common combinations out of every combination. If one of them was the
+ * parent, the next member takes over. A combination left with one sector is removed.
+ */
+export function splitCommonSectors(combinations: readonly SectorCombination[]): SectorCombination[] {
+  return combinations.flatMap((c) => {
+    const sectors = [c.parent, ...c.children];
+    const [parent, ...children] = sectors.filter((s) => !COMMON_CHILDREN.has(s));
+    if (children.length + 1 === sectors.length) return [c];
+    return children.length > 0 ? [{ parent, children }] : [];
+  });
 }
 
 export interface AltitudeBand {

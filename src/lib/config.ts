@@ -6,6 +6,7 @@ import {
   TraconAirspaceConfigDependentGroup,
   TraconAreaPolys,
   TraconPolyDefinition,
+  TraconSectorName,
 } from '~/lib/types';
 import { DEFAULT_MAP_STYLE } from '~/lib/defaults';
 import { Viewport } from 'solid-map-gl';
@@ -1028,6 +1029,22 @@ export const TRACON_AREA_ORDER: TraconAirspaceConfigDependentGroup[] = [
   'Area E NV',
   'FAT',
   'RAPCON',
+];
+
+/**
+ * Sectors that are usually worked together: the "Combine common sectors" button puts `children`
+ * onto the sector that works `parent`.
+ */
+export const COMMON_TRACON_COMBINATIONS: { parent: TraconSectorName; children: TraconSectorName[] }[] = [
+  { parent: 'Morgan', children: ['Turlock'] },
+  { parent: 'Seca', children: ['Fremont'] },
+  { parent: 'Licke', children: ['Hooks'] },
+  { parent: 'Valley', children: ['Castle', 'Tracy'] },
+  { parent: 'Grove', children: ['Mulford'] },
+  { parent: 'Richmond', children: ['Diablo', 'Fairfield'] },
+  { parent: 'Sutro', children: ['Quake'] },
+  { parent: 'Paradise', children: ['Delta', 'Expo'] },
+  { parent: 'Elkhorn', children: ['Buttes'] },
 ];
 
 export const SECTOR_AREA_MAP = new Map<string, string>([

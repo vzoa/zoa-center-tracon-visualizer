@@ -1,9 +1,24 @@
-import { Accessor, Component, createMemo, createSignal, For, Show } from 'solid-js';
+import { Accessor, batch, Component, createMemo, createSignal, For, Show } from 'solid-js';
 import { SetStoreFunction } from 'solid-js/store';
-import { Plus, Trash2, X } from 'lucide-solid';
-import { CENTER_POLY_DEFINITIONS, SECTOR_AREA_MAP, TRACON_AREA_ORDER, TRACON_POLY_DEFINITIONS } from '~/lib/config';
+import { Merge, Plus, Trash2, X } from 'lucide-solid';
+import {
+  CENTER_POLY_DEFINITIONS,
+  COMMON_TRACON_COMBINATIONS,
+  SECTOR_AREA_MAP,
+  TRACON_AREA_ORDER,
+  TRACON_POLY_DEFINITIONS,
+} from '~/lib/config';
 import { AppDisplayState, SectorCombination } from '~/lib/types';
-import { addCombination, addMember, buildOwnerMap, removeCombination, removeMember } from '~/lib/sectorCombinations';
+import {
+  addCombination,
+  addMember,
+  areCommonSectorsCombined,
+  buildOwnerMap,
+  combineCommonSectors,
+  removeCombination,
+  removeMember,
+  splitCommonSectors,
+} from '~/lib/sectorCombinations';
 import { useSectorState } from '~/lib/useSectorState';
 import { Checkbox } from '~/components/ui-core';
 import { cn } from '~/lib/utils';
@@ -36,6 +51,8 @@ const AREAS: Record<DisplayType, { name: string; sectors: string[] }[]> = {
     })),
   ),
 };
+
+const COMMON_SUMMARY = COMMON_TRACON_COMBINATIONS.map((c) => `${c.parent} + ${c.children.join(' + ')}`).join(', ');
 
 /** Non-modal panel over the map's left edge for combining one facility's sectors. */
 export const SectorCombinePanel: Component<SectorCombinePanelProps> = (props) => {
@@ -89,6 +106,24 @@ export const SectorCombinePanel: Component<SectorCombinePanelProps> = (props) =>
   const split = (parent: string) => {
     props.setCombinations(removeCombination(props.combinations(), parent));
     setSelected(null);
+  };
+
+  const commonCombined = createMemo(() => areCommonSectorsCombined(props.combinations()));
+
+  const toggleCommon = () => {
+    const next = (commonCombined() ? splitCommonSectors : combineCommonSectors)(props.combinations());
+    // What is on the map stays on the map: check the new owner of every sector shown now.
+    const nextOwners = buildOwnerMap(next);
+    const toCheck = new Set(
+      props.store.areaDisplayStates
+        .flatMap((a) => a.sectors.map((s) => s.name as string))
+        .filter((s) => sectorDisplay(owners().get(s) ?? s)?.isDisplayed)
+        .map((s) => nextOwners.get(s) ?? s),
+    );
+    batch(() => {
+      props.setCombinations(next);
+      for (const sector of toCheck) sectorState.toggleSectorDisplay('tracon', areaOf(sector), sector, true);
+    });
   };
 
   const SectorChip: Component<{ sector: string }> = (chip) => {
@@ -153,6 +188,22 @@ export const SectorCombinePanel: Component<SectorCombinePanelProps> = (props) =>
       </div>
 
       <div class="p-4 space-y-4 overflow-y-auto overscroll-contain">
+        <Show when={props.displayType === 'tracon'}>
+          <button
+            class={cn(
+              chipBase,
+              'cursor-pointer',
+              commonCombined() ? 'bg-slate-600 ring-1 ring-blue-400' : 'bg-slate-700 hover:bg-slate-600',
+            )}
+            title={`${commonCombined() ? 'Split' : 'Combine'} the sectors that are usually worked together: ${COMMON_SUMMARY}`}
+            aria-pressed={commonCombined()}
+            onClick={toggleCommon}
+          >
+            <Merge class="w-3.5 h-3.5" />
+            Combine common sectors
+          </button>
+        </Show>
+
         <Show when={props.combinations().length > 0}>
           <div class="flex flex-wrap gap-1.5">
             <For each={props.combinations()}>
