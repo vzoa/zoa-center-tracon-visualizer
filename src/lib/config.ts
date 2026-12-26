@@ -1047,6 +1047,21 @@ export const COMMON_TRACON_COMBINATIONS: { parent: TraconSectorName; children: T
   { parent: 'Elkhorn', children: ['Buttes'] },
 ];
 
+/** The sector that works a whole TRACON area when its sectors are combined. RAPCON has none. */
+export const TRACON_AREA_PARENTS: Partial<Record<TraconAirspaceConfigDependentGroup, TraconSectorName>> = {
+  'Area A': 'Morgan',
+  'Area B': 'Boulder',
+  'Area C': 'Valley',
+  'Area D': 'Sutro',
+  'Area E CA': 'Paradise',
+  'Area E NV': 'Silver',
+  FAT: 'Friant',
+};
+
+/** The areas that "Combine all NCT" puts onto one sector. */
+export const NCT_AREAS: TraconAirspaceConfigDependentGroup[] = ['Area A', 'Area B', 'Area C', 'Area D', 'Area E CA'];
+export const NCT_PARENT: TraconSectorName = 'Boulder';
+
 export const SECTOR_AREA_MAP = new Map<string, string>([
   ...CENTER_POLY_DEFINITIONS.flatMap((area) => area.sectors.map((s) => [s.sectorName, area.name] as const)),
   ...TRACON_POLY_DEFINITIONS.flatMap((def) => def.polys.sectorConfigs.map((s) => [s.sectorName, def.name] as const)),

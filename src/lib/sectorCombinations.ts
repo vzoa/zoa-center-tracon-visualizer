@@ -1,4 +1,11 @@
-import { CENTER_POLY_DEFINITIONS, COMMON_TRACON_COMBINATIONS, TRACON_POLY_DEFINITIONS } from '~/lib/config';
+import {
+  CENTER_POLY_DEFINITIONS,
+  COMMON_TRACON_COMBINATIONS,
+  NCT_AREAS,
+  NCT_PARENT,
+  TRACON_AREA_PARENTS,
+  TRACON_POLY_DEFINITIONS,
+} from '~/lib/config';
 import { SectorCombination } from '~/lib/types';
 
 /**
@@ -93,6 +100,19 @@ export function removeMember(
   return combinations.map((c) => (c.parent === parent ? { ...c, children: c.children.filter((s) => s !== sector) } : c));
 }
 
+/**
+ * Takes `sectors` out of every combination. If one of them was the parent, the next member takes
+ * over. A combination left with one sector is removed.
+ */
+function takeOut(combinations: readonly SectorCombination[], sectors: ReadonlySet<string>): SectorCombination[] {
+  return combinations.flatMap((c) => {
+    const all = [c.parent, ...c.children];
+    const [parent, ...children] = all.filter((s) => !sectors.has(s));
+    if (children.length + 1 === all.length) return [c];
+    return children.length > 0 ? [{ parent, children }] : [];
+  });
+}
+
 const COMMON_CHILDREN: ReadonlySet<string> = new Set(COMMON_TRACON_COMBINATIONS.flatMap((c) => c.children));
 
 /** Whether every common combination is in place, whichever sector owns it. */
@@ -119,17 +139,61 @@ export function combineCommonSectors(combinations: readonly SectorCombination[])
   return next;
 }
 
-/**
- * Takes the children of the common combinations out of every combination. If one of them was the
- * parent, the next member takes over. A combination left with one sector is removed.
- */
+/** Takes the children of the common combinations out of every combination (see {@link takeOut}). */
 export function splitCommonSectors(combinations: readonly SectorCombination[]): SectorCombination[] {
-  return combinations.flatMap((c) => {
-    const sectors = [c.parent, ...c.children];
-    const [parent, ...children] = sectors.filter((s) => !COMMON_CHILDREN.has(s));
-    if (children.length + 1 === sectors.length) return [c];
-    return children.length > 0 ? [{ parent, children }] : [];
-  });
+  return takeOut(combinations, COMMON_CHILDREN);
+}
+
+/** A set of sectors that one of them, `parent`, can work on its own: a TRACON area or all of NCT. */
+export interface SectorGroup {
+  parent: string;
+  /** The other sectors in the group. */
+  children: string[];
+}
+
+const groupOf = (parent: string, areas: readonly string[]): SectorGroup => ({
+  parent,
+  children: TRACON_POLY_DEFINITIONS.filter((d) => areas.includes(d.name))
+    .flatMap((d) => d.polys.sectorConfigs.map((s) => s.sectorName as string))
+    .filter((s) => s !== parent),
+});
+
+/** The TRACON areas that can be combined, by area name. */
+export const AREA_GROUPS: ReadonlyMap<string, SectorGroup> = new Map(
+  Object.entries(TRACON_AREA_PARENTS).map(([area, parent]) => [area, groupOf(parent, [area])]),
+);
+
+export const NCT_GROUP: SectorGroup = groupOf(NCT_PARENT, NCT_AREAS);
+
+/** Whether the group's own parent works all of it. Another owner doesn't count. */
+export function isGroupCombined(combinations: readonly SectorCombination[], group: SectorGroup): boolean {
+  const owners = buildOwnerMap(combinations);
+  return group.children.every((s) => owners.get(s) === group.parent);
+}
+
+/**
+ * Puts the whole group onto its parent. The parent leaves a combination it doesn't own, and keeps
+ * the members from outside the group in one that it does. Sectors outside the group stay combined
+ * as they were.
+ */
+export function combineGroup(combinations: readonly SectorCombination[], group: SectorGroup): SectorCombination[] {
+  const { parent, children } = group;
+  const ownsOne = combinations.some((c) => c.parent === parent);
+  const rest = takeOut(combinations, new Set(ownsOne ? children : [parent, ...children]));
+  return children.reduce((next, child) => addMember(next, parent, child), addCombination(rest, parent));
+}
+
+/** Splits a combined group into single sectors. Its parent keeps the members from outside the group. */
+export function splitGroup(combinations: readonly SectorCombination[], group: SectorGroup): SectorCombination[] {
+  return takeOut(combinations, new Set(group.children));
+}
+
+/** Splits NCT into one combination per area. */
+export function splitNctIntoAreas(combinations: readonly SectorCombination[]): SectorCombination[] {
+  return NCT_AREAS.reduce<SectorCombination[]>((next, area) => {
+    const group = AREA_GROUPS.get(area);
+    return group ? combineGroup(next, group) : next;
+  }, [...combinations]);
 }
 
 export interface AltitudeBand {
