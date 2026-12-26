@@ -6,6 +6,7 @@ import {
   TraconAirspaceConfigDependentGroup,
   TraconAreaPolys,
   TraconPolyDefinition,
+  TraconSectorName,
 } from '~/lib/types';
 import { DEFAULT_MAP_STYLE } from '~/lib/defaults';
 import { Viewport } from 'solid-map-gl';
@@ -57,6 +58,12 @@ import smfnElkhorn from '~/polys/tracon/e-ca/smfn-elkhorn.geojson';
 import smfnParadise from '~/polys/tracon/e-ca/smfn-paradise.geojson';
 import smfsElkhorn from '~/polys/tracon/e-ca/smfs-elkhorn.geojson';
 import smfsParadise from '~/polys/tracon/e-ca/smfs-paradise.geojson';
+import smfnButtes from '~/polys/tracon/e-ca/smfn-buttes.geojson';
+import smfsButtes from '~/polys/tracon/e-ca/smfs-buttes.geojson';
+import smfnDelta from '~/polys/tracon/e-ca/smfn-delta.geojson';
+import smfsDelta from '~/polys/tracon/e-ca/smfs-delta.geojson';
+import smfnExpo from '~/polys/tracon/e-ca/smfn-expo.geojson';
+import smfsExpo from '~/polys/tracon/e-ca/smfs-expo.geojson';
 
 // A
 import morgan from '~/polys/tracon/a/morgan.geojson';
@@ -67,6 +74,11 @@ import sfoeLicke from '~/polys/tracon/a/sfoe-licke.geojson';
 import sfoeToga from '~/polys/tracon/a/sfoe-toga.geojson';
 import sjceLicke from '~/polys/tracon/a/sjce-licke.geojson';
 import sjceToga from '~/polys/tracon/a/sjce-toga.geojson';
+import fremont from '~/polys/tracon/a/fremont.geojson';
+import sfowHooks from '~/polys/tracon/a/sfow-hooks.geojson';
+import sfoeHooks from '~/polys/tracon/a/sfoe-hooks.geojson';
+import sjceHooks from '~/polys/tracon/a/sjce-hooks.geojson';
+import turlock from '~/polys/tracon/a/turlock.geojson';
 
 // B
 import sfowBoulder from '~/polys/tracon/b/sfow-boulder.geojson';
@@ -89,14 +101,18 @@ import oakeFoster from '~/polys/tracon/b/oake-foster.geojson';
 import oakeBoulder from '~/polys/tracon/b/oake-boulder.geojson';
 
 // C
-import sfowValley from '~/polys/tracon/c/sfow-valley.geojson';
+import valley from '~/polys/tracon/c/valley.geojson';
 import sfowGrove from '~/polys/tracon/c/sfow-grove.geojson';
 import sfowSunol from '~/polys/tracon/c/sfow-sunol.geojson';
-import sfoeValley from '~/polys/tracon/c/sfoe-valley.geojson';
 import sfoeGrove from '~/polys/tracon/c/sfoe-grove.geojson';
 import sfoeSunol from '~/polys/tracon/c/sfoe-sunol.geojson';
 import sfo10Grove from '~/polys/tracon/c/sfo10-grove.geojson';
 import oakeGrove from '~/polys/tracon/c/oake-grove.geojson';
+import castle from '~/polys/tracon/c/castle.geojson';
+import sfowMulford from '~/polys/tracon/c/sfow-mulford.geojson';
+import oakeMulford from '~/polys/tracon/c/oake-mulford.geojson';
+import sfowTracy from '~/polys/tracon/c/sfow-tracy.geojson';
+import sfoeTracy from '~/polys/tracon/c/sfoe-tracy.geojson';
 
 // D
 import sfowRichmond from '~/polys/tracon/d/sfow-richmond.geojson';
@@ -105,6 +121,11 @@ import sfoeRichmond from '~/polys/tracon/d/sfoe-richmond.geojson';
 import sfoeSutro from '~/polys/tracon/d/sfoe-sutro.geojson';
 import oakeRichmond from '~/polys/tracon/d/oake-richmond.geojson';
 import oakeSutro from '~/polys/tracon/d/oake-sutro.geojson';
+import sfowDiablo from '~/polys/tracon/d/sfow-diablo.geojson';
+import sfoeDiablo from '~/polys/tracon/d/sfoe-diablo.geojson';
+import sfowFairfield from '~/polys/tracon/d/sfow-fairfield.geojson';
+import sfoeFairfield from '~/polys/tracon/d/sfoe-fairfield.geojson';
+import quake from '~/polys/tracon/d/quake.geojson';
 
 // FAT
 import fatnChandler from '~/polys/tracon/fat/fatn-chandler.geojson';
@@ -452,6 +473,48 @@ const E_CA_POLYS: TraconAreaPolys = {
         },
       ],
     },
+    {
+      sectorName: 'Buttes',
+      defaultColor: '#5100e6',
+      configPolyUrls: [
+        {
+          configs: ['SMFS'],
+          url: smfsButtes,
+        },
+        {
+          configs: ['SMFN'],
+          url: smfnButtes,
+        },
+      ],
+    },
+    {
+      sectorName: 'Delta',
+      defaultColor: '#fd9a5c',
+      configPolyUrls: [
+        {
+          configs: ['SMFS'],
+          url: smfsDelta,
+        },
+        {
+          configs: ['SMFN'],
+          url: smfnDelta,
+        },
+      ],
+    },
+    {
+      sectorName: 'Expo',
+      defaultColor: '#2271B3',
+      configPolyUrls: [
+        {
+          configs: ['SMFS'],
+          url: smfsExpo,
+        },
+        {
+          configs: ['SMFN'],
+          url: smfnExpo,
+        },
+      ],
+    },
   ],
 };
 
@@ -493,6 +556,46 @@ const D_POLYS: TraconAreaPolys = {
         {
           configs: ['OAKE'],
           url: oakeSutro,
+        },
+      ],
+    },
+    {
+      // Airspace belongs to Grove and Mulford in OAKE
+      sectorName: 'Diablo',
+      defaultColor: '#1abdaa',
+      configPolyUrls: [
+        {
+          configs: ['SFOW'],
+          url: sfowDiablo,
+        },
+        {
+          configs: ['SFOE'],
+          url: sfoeDiablo,
+        },
+      ],
+    },
+    {
+      sectorName: 'Fairfield',
+      defaultColor: '#e60049',
+      configPolyUrls: [
+        {
+          configs: ['SFOW', 'OAKE'],
+          url: sfowFairfield,
+        },
+        {
+          configs: ['SFOE'],
+          url: sfoeFairfield,
+        },
+      ],
+    },
+    {
+      // Part of Richmond and Sutro in SFOE
+      sectorName: 'Quake',
+      defaultColor: '#d946ef',
+      configPolyUrls: [
+        {
+          configs: ['SFOW', 'OAKE'],
+          url: quake,
         },
       ],
     },
@@ -560,6 +663,44 @@ const A_POLYS: TraconAreaPolys = {
         },
       ],
     },
+    {
+      sectorName: 'Fremont',
+      defaultColor: '#e60049',
+      configPolyUrls: [
+        {
+          configs: ['SFOW', 'SFOE', 'SJCE'],
+          url: fremont,
+        },
+      ],
+    },
+    {
+      sectorName: 'Hooks',
+      defaultColor: '#0bb4ff',
+      configPolyUrls: [
+        {
+          configs: ['SFOW'],
+          url: sfowHooks,
+        },
+        {
+          configs: ['SFOE'],
+          url: sfoeHooks,
+        },
+        {
+          configs: ['SJCE'],
+          url: sjceHooks,
+        },
+      ],
+    },
+    {
+      sectorName: 'Turlock',
+      defaultColor: '#fd9a5c',
+      configPolyUrls: [
+        {
+          configs: ['SFOW', 'SFOE', 'SJCE'],
+          url: turlock,
+        },
+      ],
+    },
   ],
 };
 
@@ -573,12 +714,8 @@ const C_POLYS: TraconAreaPolys = {
       defaultColor: '#bca843',
       configPolyUrls: [
         {
-          configs: ['SFOW', 'OAKE'],
-          url: sfowValley,
-        },
-        {
-          configs: ['SFOE', 'SFO10'],
-          url: sfoeValley,
+          configs: ['SFOW', 'SFOE', 'SFO10', 'OAKE'],
+          url: valley,
         },
       ],
     },
@@ -615,6 +752,45 @@ const C_POLYS: TraconAreaPolys = {
         {
           configs: ['SFOE', 'SFO10'],
           url: sfoeSunol,
+        },
+      ],
+    },
+    {
+      sectorName: 'Castle',
+      defaultColor: '#0bb4ff',
+      configPolyUrls: [
+        {
+          configs: ['SFOW', 'SFOE', 'SFO10', 'OAKE'],
+          url: castle,
+        },
+      ],
+    },
+    {
+      // Part of Grove in SFOE and SFO10
+      sectorName: 'Mulford',
+      defaultColor: '#50e991',
+      configPolyUrls: [
+        {
+          configs: ['SFOW'],
+          url: sfowMulford,
+        },
+        {
+          configs: ['OAKE'],
+          url: oakeMulford,
+        },
+      ],
+    },
+    {
+      sectorName: 'Tracy',
+      defaultColor: '#e47070',
+      configPolyUrls: [
+        {
+          configs: ['SFOW', 'OAKE'],
+          url: sfowTracy,
+        },
+        {
+          configs: ['SFOE', 'SFO10'],
+          url: sfoeTracy,
         },
       ],
     },
@@ -854,6 +1030,37 @@ export const TRACON_AREA_ORDER: TraconAirspaceConfigDependentGroup[] = [
   'FAT',
   'RAPCON',
 ];
+
+/**
+ * Sectors that are usually worked together: the "Combine common sectors" button puts `children`
+ * onto the sector that works `parent`.
+ */
+export const COMMON_TRACON_COMBINATIONS: { parent: TraconSectorName; children: TraconSectorName[] }[] = [
+  { parent: 'Morgan', children: ['Turlock'] },
+  { parent: 'Seca', children: ['Fremont'] },
+  { parent: 'Licke', children: ['Hooks'] },
+  { parent: 'Valley', children: ['Castle', 'Tracy'] },
+  { parent: 'Grove', children: ['Mulford'] },
+  { parent: 'Richmond', children: ['Diablo', 'Fairfield'] },
+  { parent: 'Sutro', children: ['Quake'] },
+  { parent: 'Paradise', children: ['Delta', 'Expo'] },
+  { parent: 'Elkhorn', children: ['Buttes'] },
+];
+
+/** The sector that works a whole TRACON area when its sectors are combined. RAPCON has none. */
+export const TRACON_AREA_PARENTS: Partial<Record<TraconAirspaceConfigDependentGroup, TraconSectorName>> = {
+  'Area A': 'Morgan',
+  'Area B': 'Boulder',
+  'Area C': 'Valley',
+  'Area D': 'Sutro',
+  'Area E CA': 'Paradise',
+  'Area E NV': 'Silver',
+  FAT: 'Friant',
+};
+
+/** The areas that "Combine all NCT" puts onto one sector. */
+export const NCT_AREAS: TraconAirspaceConfigDependentGroup[] = ['Area A', 'Area B', 'Area C', 'Area D', 'Area E CA'];
+export const NCT_PARENT: TraconSectorName = 'Boulder';
 
 export const SECTOR_AREA_MAP = new Map<string, string>([
   ...CENTER_POLY_DEFINITIONS.flatMap((area) => area.sectors.map((s) => [s.sectorName, area.name] as const)),

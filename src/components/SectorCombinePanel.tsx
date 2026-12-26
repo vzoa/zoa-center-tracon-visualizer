@@ -1,9 +1,32 @@
-import { Accessor, Component, createMemo, createSignal, For, Show } from 'solid-js';
+import { Accessor, batch, Component, createMemo, createSignal, For, Show } from 'solid-js';
 import { SetStoreFunction } from 'solid-js/store';
-import { Plus, Trash2, X } from 'lucide-solid';
-import { CENTER_POLY_DEFINITIONS, SECTOR_AREA_MAP, TRACON_AREA_ORDER, TRACON_POLY_DEFINITIONS } from '~/lib/config';
+import { Merge, Plus, Split, Trash2, X } from 'lucide-solid';
+import {
+  CENTER_POLY_DEFINITIONS,
+  COMMON_TRACON_COMBINATIONS,
+  NCT_AREAS,
+  SECTOR_AREA_MAP,
+  TRACON_AREA_ORDER,
+  TRACON_POLY_DEFINITIONS,
+} from '~/lib/config';
 import { AppDisplayState, SectorCombination } from '~/lib/types';
-import { addCombination, addMember, buildOwnerMap, removeCombination, removeMember } from '~/lib/sectorCombinations';
+import {
+  addCombination,
+  addMember,
+  AREA_GROUPS,
+  areCommonSectorsCombined,
+  buildOwnerMap,
+  combineCommonSectors,
+  combineGroup,
+  isGroupCombined,
+  NCT_GROUP,
+  removeCombination,
+  removeMember,
+  SectorGroup,
+  splitCommonSectors,
+  splitGroup,
+  splitNctIntoAreas,
+} from '~/lib/sectorCombinations';
 import { useSectorState } from '~/lib/useSectorState';
 import { Checkbox } from '~/components/ui-core';
 import { cn } from '~/lib/utils';
@@ -36,6 +59,32 @@ const AREAS: Record<DisplayType, { name: string; sectors: string[] }[]> = {
     })),
   ),
 };
+
+const COMMON_SUMMARY = COMMON_TRACON_COMBINATIONS.map((c) => `${c.parent} + ${c.children.join(' + ')}`).join(', ');
+
+const NCT_AREA_LIST = NCT_AREAS.map((a) => a.replace('Area ', '')).join(', ');
+
+interface CombineToggleProps {
+  label: string;
+  title: string;
+  combined: boolean;
+  class?: string;
+  onClick: () => void;
+}
+
+/** A button that combines a fixed set of sectors, or splits them while they are combined. The label says which. */
+const CombineToggle: Component<CombineToggleProps> = (props) => (
+  <button
+    class={cn(chipBase, 'cursor-pointer bg-slate-700 hover:bg-slate-600', props.class)}
+    title={props.title}
+    onClick={props.onClick}
+  >
+    <Show when={props.combined} fallback={<Merge class="w-3.5 h-3.5" />}>
+      <Split class="w-3.5 h-3.5" />
+    </Show>
+    {props.label}
+  </button>
+);
 
 /** Non-modal panel over the map's left edge for combining one facility's sectors. */
 export const SectorCombinePanel: Component<SectorCombinePanelProps> = (props) => {
@@ -89,6 +138,39 @@ export const SectorCombinePanel: Component<SectorCombinePanelProps> = (props) =>
   const split = (parent: string) => {
     props.setCombinations(removeCombination(props.combinations(), parent));
     setSelected(null);
+  };
+
+  const commonCombined = createMemo(() => areCommonSectorsCombined(props.combinations()));
+
+  const nctCombined = createMemo(() => isGroupCombined(props.combinations(), NCT_GROUP));
+
+  /**
+   * Replaces the TRACON combinations and keeps what is on the map: a combination is shown if any
+   * of its sectors was, and a sector that ends up on its own if it was shown itself.
+   */
+  const applyTraconCombinations = (next: SectorCombination[]) => {
+    const sectors = props.store.areaDisplayStates.flatMap((a) => a.sectors.map((s) => s.name as string));
+    const nextOwners = buildOwnerMap(next);
+    const shown = new Set(
+      sectors.filter((s) => sectorDisplay(owners().get(s) ?? s)?.isDisplayed).map((s) => nextOwners.get(s) ?? s),
+    );
+    batch(() => {
+      props.setCombinations(next);
+      for (const sector of sectors) {
+        // A member's own checkbox isn't used while it is combined.
+        if ((nextOwners.get(sector) ?? sector) !== sector) continue;
+        sectorState.toggleSectorDisplay('tracon', areaOf(sector), sector, shown.has(sector));
+      }
+    });
+  };
+
+  const toggleCommon = () =>
+    applyTraconCombinations((commonCombined() ? splitCommonSectors : combineCommonSectors)(props.combinations()));
+
+  const toggleGroup = (group: SectorGroup, split: (combinations: SectorCombination[]) => SectorCombination[]) => {
+    const combined = isGroupCombined(props.combinations(), group);
+    applyTraconCombinations(combined ? split(props.combinations()) : combineGroup(props.combinations(), group));
+    if (!combined) select(group.parent);
   };
 
   const SectorChip: Component<{ sector: string }> = (chip) => {
@@ -153,6 +235,27 @@ export const SectorCombinePanel: Component<SectorCombinePanelProps> = (props) =>
       </div>
 
       <div class="p-4 space-y-4 overflow-y-auto overscroll-contain">
+        <Show when={props.displayType === 'tracon'}>
+          <div class="flex flex-wrap gap-1.5">
+            <CombineToggle
+              label={commonCombined() ? 'Split common sectors' : 'Combine common sectors'}
+              title={`${commonCombined() ? 'Split' : 'Combine'} the sectors that are usually worked together: ${COMMON_SUMMARY}`}
+              combined={commonCombined()}
+              onClick={toggleCommon}
+            />
+            <CombineToggle
+              label={nctCombined() ? 'Split NCT by area' : 'Combine all NCT'}
+              title={
+                nctCombined()
+                  ? 'Split NCT into one combined sector per area'
+                  : `Combine all sectors of Areas ${NCT_AREA_LIST} into ${NCT_GROUP.parent}`
+              }
+              combined={nctCombined()}
+              onClick={() => toggleGroup(NCT_GROUP, splitNctIntoAreas)}
+            />
+          </div>
+        </Show>
+
         <Show when={props.combinations().length > 0}>
           <div class="flex flex-wrap gap-1.5">
             <For each={props.combinations()}>
@@ -245,7 +348,27 @@ export const SectorCombinePanel: Component<SectorCombinePanelProps> = (props) =>
         <For each={AREAS[props.displayType]}>
           {(area) => (
             <div>
-              <div class="text-xs uppercase tracking-wide text-slate-400 mb-1">{area.name}</div>
+              <div class="flex items-center justify-between mb-1">
+                <div class="text-xs uppercase tracking-wide text-slate-400">{area.name}</div>
+                <Show when={AREA_GROUPS.get(area.name)}>
+                  {(group) => {
+                    const combined = () => isGroupCombined(props.combinations(), group());
+                    return (
+                      <CombineToggle
+                        class="h-6 text-xs"
+                        label={combined() ? `Split ${area.name}` : `Combine into ${group().parent}`}
+                        title={
+                          combined()
+                            ? `Split ${area.name} into single sectors`
+                            : `Combine all sectors of ${area.name} into ${group().parent}`
+                        }
+                        combined={combined()}
+                        onClick={() => toggleGroup(group(), (c) => splitGroup(c, group()))}
+                      />
+                    );
+                  }}
+                </Show>
+              </div>
               <div class="flex flex-wrap gap-1.5">
                 <For each={area.sectors}>{(sector) => <SectorChip sector={sector} />}</For>
               </div>

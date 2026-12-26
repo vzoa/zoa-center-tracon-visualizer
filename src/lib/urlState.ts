@@ -103,7 +103,7 @@ const DEFAULT_BASE_MAP_NAMES = BASE_MAPS.filter((m) => m.showDefault).map((m) =>
  * those links are ignored instead of showing the wrong sectors. Adding to the end of the other
  * lists is fine while the index still fits in the widths below.
  */
-const PACKED_VERSION = 1;
+const PACKED_VERSION = 2;
 const JSON_FIRST_BYTE = '{'.charCodeAt(0);
 
 const VERSION_BITS = 8;
