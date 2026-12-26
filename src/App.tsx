@@ -1,6 +1,6 @@
 import { makePersisted } from '@solid-primitives/storage';
-import { Accessor, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
-import { BEARING_3D_OFFSET, DEFAULT_SETTINGS } from '~/lib/defaults';
+import { Accessor, batch, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
+import { BEARING_3D_OFFSET, DEFAULT_SETTINGS, PITCH_3D } from '~/lib/defaults';
 import { Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui-core';
 import { MapStyleSelector } from '~/components/MapStyleSelector';
 import { createStore, produce } from 'solid-js/store';
@@ -16,9 +16,8 @@ import {
   AppDisplayState,
   CenterAreaDefinition,
   FillPaint,
-  MountedBaseMapState,
   NorthReference,
-  PersistedBaseMapState,
+  BaseMapState,
   PopupState,
   SectorCombination,
   Settings,
@@ -30,7 +29,7 @@ import {
 } from '~/lib/types';
 import { Checkbox } from '~/components/ui-core/Checkbox';
 import { Footer } from '~/components/Footer';
-import { MapReset } from '~/components/MapReset';
+import { MapReset, sameAngles } from '~/components/MapReset';
 import { SegmentedToggleButton } from '~/components/SegmentedToggleButton';
 
 // Mapbox
@@ -39,13 +38,13 @@ import 'mapbox-gl/dist/mapbox-gl.css';
 
 import { BaseMaps } from '~/components/BaseMaps';
 import { BaseMapColorSync } from '~/components/BaseMapColorSync';
-import { StyleSwitchFix } from '~/components/StyleSwitchFix';
+import { MapStyleSwitch } from '~/components/MapStyleSwitch';
 import { GeojsonPolySources } from '~/components/GeojsonPolySources';
 import { GeojsonPolyLayers, POLYGON_ZORDER_ANCHOR } from '~/components/GeojsonPolyLayers';
 import { ZOrderAnchor } from '~/components/ZOrderAnchor';
 import { SectorDisplayWithControls } from '~/components/SectorDisplayWithControls';
 import { SettingsDialog } from '~/components/SettingsDialog';
-import { GeoJSONFeature, MapMouseEvent } from 'mapbox-gl';
+import type { GeoJSONFeature, Map as MapboxMap, MapMouseEvent } from 'mapbox-gl';
 import { getUniqueLayers, isTransparentFill, getGeojsonSources } from '~/lib/geojson';
 import { logIfDev } from '~/lib/dev';
 import { InfoPopup } from '~/components/InfoPopup';
@@ -65,14 +64,15 @@ import {
 import { Combine } from 'lucide-solid';
 import { cn } from '~/lib/utils';
 import { Coord, Route, RouteInput, RouteProcedureEntry } from '~/lib/routeTypes';
-import { buildRoute } from '~/lib/routeBuilder';
+import { buildRoute, failedRoute } from '~/lib/routeBuilder';
 import { procedureKey } from '~/lib/procedureGeojson';
 import { buildProcedureOverlays, buildRouteOverlay, filterProcedureForRoute, Overlay } from '~/lib/overlay';
 import { DisplayedFix, FixCandidate } from '~/lib/fixesTypes';
-import { FixFeature } from '~/lib/mapGeometry';
+import { fixFeatureKey, fixKey, FixFeature } from '~/lib/mapGeometry';
 import { latLonTokenToFix, parseFixRadialDistance, resolveFixAllCandidates } from '~/lib/routeResolver';
 import { FRD_RE } from '~/lib/routeParser';
 import { runIfDev } from '~/lib/dev';
+import { baseMapStorage, mapStyleStorage } from '~/lib/savedMapSettings';
 import {
   getURLStateParam,
   decodeStateFromURL,
@@ -145,21 +145,20 @@ const App: Component = () => {
   const [mapStyle, setMapStyle] = makePersisted(createSignal(initialMap.mapStyle), {
     name: 'mapStyle',
     storage,
+    ...mapStyleStorage,
   });
+  // The map starts with this style. MapStyleSwitch applies later ones.
+  const initialStyleUrl = mapStyle().value;
 
-  const [persistedBaseMaps, setPersistedBaseMaps] = makePersisted(
-    createStore<PersistedBaseMapState[]>(
+  const [baseMaps, setBaseMaps] = makePersisted(
+    createStore<BaseMapState[]>(
       BASE_MAPS.map((m) => ({
         id: m.name,
         baseMap: m,
         checked: initialMap.baseMaps.includes(m.name),
       })),
     ),
-    { name: 'baseMaps', storage },
-  );
-
-  const [mountedBaseMaps, setMountedBaseMaps] = createStore<MountedBaseMapState[]>(
-    persistedBaseMaps.map((m) => ({ id: m.baseMap.name, hasMounted: m.checked })),
+    { name: 'baseMaps', storage, ...baseMapStorage },
   );
 
   const [cursor, setCursor] = createSignal('grab');
@@ -279,7 +278,61 @@ const App: Component = () => {
     storage,
   });
   const northBearing = () => bearingOf(northReference());
-  const defaultViewport = createMemo(() => ({ ...DEFAULT_VIEWPORT, bearing: northBearing() }));
+  const cameraAngles = () => ({
+    pitch: is3D() ? PITCH_3D : 0,
+    bearing: northBearing() + (is3D() ? BEARING_3D_OFFSET : 0),
+  });
+  const defaultViewport = createMemo(() => ({ ...DEFAULT_VIEWPORT, ...cameraAngles() }));
+
+  // 3D isn't saved, so a view saved in 3D starts flat. A flat map keeps its rotation.
+  if (viewport().pitch) setViewport((v) => ({ ...v, ...cameraAngles() }));
+
+  let map: MapboxMap | undefined;
+  /** Where the camera move that the app started ends, while it runs or waits for the map to load. */
+  let cameraTarget: Viewport | null = null;
+  /** The angles of a move that the user interrupted. Without them, 3D or Mag N would be only half applied. */
+  let unfinishedAngles: Pick<Viewport, 'pitch' | 'bearing'> | null = null;
+
+  /**
+   * Moves the camera, also while it is moving: a change made during an earlier move is added to
+   * where that one was going. Call it from event handlers, not from effects. It doesn't go through
+   * MapGL's `viewport`, because solid-map-gl ignores that while the map moves, and never stops
+   * applying it when the system asks for reduced motion.
+   */
+  const moveCamera = (change: Partial<Viewport>) => {
+    const target = { ...(cameraTarget ?? { ...viewport(), ...unfinishedAngles }), ...change };
+    cameraTarget = null;
+    unfinishedAngles = null;
+    map?.flyTo(target);
+    cameraTarget = !map || map.isMoving() ? target : null;
+  };
+
+  const handleMapLoad = (evt: { target: MapboxMap }) => {
+    map = evt.target;
+    if (cameraTarget) moveCamera({});
+  };
+
+  // Waits until the drag or zoom that interrupted the move is over: starting a move would cancel it.
+  // `:active` is a mouse button held on the map, which isn't a movement yet.
+  let finishTimer: ReturnType<typeof setTimeout> | undefined;
+  const finishAnglesWhenStill = () => {
+    clearTimeout(finishTimer);
+    finishTimer = setTimeout(() => {
+      if (!unfinishedAngles || !map) return;
+      if (map.isMoving() || map.getCanvasContainer().matches(':active')) finishAnglesWhenStill();
+      else moveCamera({});
+    }, 250);
+  };
+
+  const handleViewportChange = (v: Viewport) => {
+    setViewport(v);
+    if (v.inTransit) return;
+    if (cameraTarget && !sameAngles(v, cameraTarget)) {
+      unfinishedAngles = { pitch: cameraTarget.pitch, bearing: cameraTarget.bearing };
+    }
+    cameraTarget = null;
+    if (unfinishedAngles) finishAnglesWhenStill();
+  };
 
   const setViewMode = (mode: '2d' | '3d') => {
     const newIs3D = mode === '3d';
@@ -289,11 +342,7 @@ const App: Component = () => {
       setPopup('vis', false);
     }
     setIs3D(newIs3D);
-    setViewport((v) => ({
-      ...v,
-      pitch: newIs3D ? 50 : 0,
-      bearing: northBearing() + (newIs3D ? BEARING_3D_OFFSET : 0),
-    }));
+    moveCamera(cameraAngles());
   };
 
   const changeAltitudeView = (view: AltitudeView) => {
@@ -307,7 +356,7 @@ const App: Component = () => {
 
   const changeNorthReference = (north: NorthReference) => {
     setNorthReference(north);
-    setViewport((v) => ({ ...v, bearing: northBearing() + (is3D() ? BEARING_3D_OFFSET : 0) }));
+    moveCamera({ bearing: cameraAngles().bearing });
   };
 
   const altitudeHover = (evt: MapMouseEvent) => {
@@ -387,6 +436,12 @@ const App: Component = () => {
     });
   };
 
+  const showRoute = (route: Route | null, procedures: RouteProcedureEntry[]) =>
+    batch(() => {
+      setDisplayedRoute(route);
+      setRouteProcedures(procedures);
+    });
+
   // Epoch counter discards stale results when the user submits a new route
   // before the previous one finished resolving.
   let routeSubmitEpoch = 0;
@@ -402,23 +457,15 @@ const App: Component = () => {
       if (route.sidProcedure) entries.push({ procedure: route.sidProcedure, transition: route.sidTransition });
       if (route.starProcedure) entries.push({ procedure: route.starProcedure, transition: route.starTransition });
 
-      // Zap previous route state before applying the new one to force the fix
-      // sources to unmount and remount; setData alone doesn't reliably refresh
-      // Mapbox symbol-layer text on back-to-back submissions.
-      setRouteProcedures([]);
-      setDisplayedRoute(null);
-      setDisplayedRoute(route);
-      setRouteProcedures(entries);
+      showRoute(route, entries);
     } catch (err) {
       if (myEpoch !== routeSubmitEpoch) return;
       console.error('[route] build failed', err);
+      showRoute(failedRoute(input), []);
     }
   };
 
-  const handleRouteClear = () => {
-    setRouteProcedures([]);
-    setDisplayedRoute(null);
-  };
+  const handleRouteClear = () => showRoute(null, []);
 
   const mapCenter = (): Coord => {
     const c = viewport().center as unknown;
@@ -466,26 +513,20 @@ const App: Component = () => {
     setDisplayedFixes((prev) => prev.filter((f) => f.id !== id));
   };
 
-  // Identifiers already drawn by procedure/route fix sources — used to suppress
+  // Fixes already drawn by procedure/route fix sources, used to suppress
   // standalone-fix candidates that would otherwise render an overlapping dot
   // and label at the same coord.
-  const overlayFixIdentifiers = createMemo(() => {
-    const ids = new Set<string>();
-    for (const o of overlays()) {
-      for (const f of o.fixFeatures) {
-        if (f.properties.identifier) ids.add(f.properties.identifier);
-      }
-    }
-    return ids;
-  });
+  const overlayFixKeys = createMemo(
+    () => new Set(overlays().flatMap((overlay) => overlay.fixFeatures.map(fixFeatureKey))),
+  );
 
   const standaloneFixFeatures = createMemo<FixFeature[]>(() => {
     const fixes = displayedFixes();
     if (fixes.length === 0) return EMPTY_FIX_FEATURES;
-    const blocked = overlayFixIdentifiers();
+    const blocked = overlayFixKeys();
     const out = fixes.flatMap((entry) =>
       entry.candidates
-        .filter((c) => !blocked.has(c.identifier))
+        .filter((c) => !blocked.has(fixKey(c)))
         .map((c) => ({
           type: 'Feature' as const,
           geometry: { type: 'Point' as const, coordinates: [c.lon, c.lat] as [number, number] },
@@ -631,26 +672,12 @@ const App: Component = () => {
 
             <Section header="Base Maps">
               <div class="flex flex-col space-y-1">
-                <For each={persistedBaseMaps}>
+                <For each={baseMaps}>
                   {(m) => (
                     <Checkbox
                       label={m.baseMap.name}
                       checked={m.checked}
-                      onChange={(val: boolean) => {
-                        setPersistedBaseMaps(
-                          (m1) => m1.id === m.id,
-                          produce((m2) => {
-                            m2.checked = val;
-                          }),
-                        );
-                        let persisted = persistedBaseMaps.find((m1) => m1.id == m.id);
-                        setMountedBaseMaps(
-                          (m1) => m1.id === m.id,
-                          produce((m2) => {
-                            m2.hasMounted = m2.hasMounted || persisted!.checked;
-                          }),
-                        );
-                      }}
+                      onChange={(val: boolean) => setBaseMaps((other) => other.id === m.id, 'checked', val)}
                     />
                   )}
                 </For>
@@ -944,7 +971,7 @@ const App: Component = () => {
               altitudeView={altitudeView}
               mapDisplay={() => ({
                 mapStyle: mapStyle(),
-                baseMaps: persistedBaseMaps.filter((m) => m.checked).map((m) => m.id),
+                baseMaps: baseMaps.filter((m) => m.checked).map((m) => m.id),
                 northReference: northReference(),
               })}
             />
@@ -981,7 +1008,11 @@ const App: Component = () => {
 
           <Show when={!embedView}>
             <div class="absolute top-5 right-5 z-50 flex space-x-2">
-              <MapReset viewport={viewport()} setViewport={setViewport} defaultViewport={defaultViewport()} />
+              <MapReset
+                viewport={viewport()}
+                defaultViewport={defaultViewport()}
+                onReset={() => moveCamera(defaultViewport())}
+              />
               <SegmentedToggleButton
                 options={[
                   { value: 'true', label: 'True N', description: 'true north up' },
@@ -1004,45 +1035,47 @@ const App: Component = () => {
           <MapGL
             options={{
               accessToken: import.meta.env.VITE_MAPBOX_KEY,
-              style: mapStyle().value,
+              style: initialStyleUrl,
             }}
             viewport={viewport()}
-            onViewportChange={setViewport}
+            onViewportChange={handleViewportChange}
+            onLoad={handleMapLoad}
             class="h-full w-full"
             debug={!!DEV}
             onMouseMove={altitudeHover}
             cursorStyle={cursor()}
           >
-            <StyleSwitchFix />
-            <BaseMaps persistedMapsState={persistedBaseMaps} mountedMapsState={mountedBaseMaps} />
-            <BaseMapColorSync isDark={mapStyle().label === 'World Dark'} />
-            <GeojsonPolySources sources={allSources} />
-            <GeojsonPolyLayers
-              displayStateStore={allStore}
-              type="tracon"
-              allPolys={TRACON_POLY_DEFINITIONS}
-              is3D={is3D}
-              altitudeView={altitudeView}
-              owners={traconOwners}
-            />
-            <GeojsonPolyLayers
-              displayStateStore={allStore}
-              type="center"
-              is3D={is3D}
-              altitudeView={altitudeView}
-              owners={centerOwners}
-            />
-            {/* Polygon layers mounted later (new TRACON config, 2D ↔ 3D) insert below this. */}
-            <ZOrderAnchor id={POLYGON_ZORDER_ANCHOR} />
-            <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
-            <AltitudeViewLabels
-              view={altitudeView}
-              store={allStore}
-              centerOwners={centerOwners}
-              traconOwners={traconOwners}
-              isDark={mapStyle().label === 'World Dark'}
-              fitWithBearing={embedView ? northBearing() : undefined}
-            />
+            <MapStyleSwitch initialUrl={initialStyleUrl} styleUrl={mapStyle().value}>
+              <BaseMaps baseMaps={baseMaps} />
+              <BaseMapColorSync isDark={mapStyle().label === 'World Dark'} />
+              <GeojsonPolySources sources={allSources} />
+              <GeojsonPolyLayers
+                displayStateStore={allStore}
+                type="tracon"
+                allPolys={TRACON_POLY_DEFINITIONS}
+                is3D={is3D}
+                altitudeView={altitudeView}
+                owners={traconOwners}
+              />
+              <GeojsonPolyLayers
+                displayStateStore={allStore}
+                type="center"
+                is3D={is3D}
+                altitudeView={altitudeView}
+                owners={centerOwners}
+              />
+              {/* Polygon layers mounted later (new TRACON config, 2D ↔ 3D) insert below this. */}
+              <ZOrderAnchor id={POLYGON_ZORDER_ANCHOR} />
+              <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
+              <AltitudeViewLabels
+                view={altitudeView}
+                store={allStore}
+                centerOwners={centerOwners}
+                traconOwners={traconOwners}
+                isDark={mapStyle().label === 'World Dark'}
+                fitWithBearing={embedView ? northBearing() : undefined}
+              />
+            </MapStyleSwitch>
           </MapGL>
         </div>
       </div>

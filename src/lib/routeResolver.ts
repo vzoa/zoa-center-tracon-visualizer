@@ -8,14 +8,11 @@ import {
   coordPair,
   destinationPoint,
   distanceBetween,
+  fixKey,
   isValidCoord,
   manualLegTip,
 } from '~/lib/mapGeometry';
-import {
-  AirportProcedurePack,
-  loadAirportProcedures,
-} from '~/lib/procedureApi';
-import { isTrunkTransition } from '~/lib/routeFilter';
+import { isRunwayTransition, isTrunkTransition } from '~/lib/routeFilter';
 import {
   Airway,
   AirwayPoint,
@@ -27,6 +24,8 @@ import {
 import { Coord, RouteFix } from '~/lib/routeTypes';
 
 export const VECTOR_FIX_IDENTIFIER = 'VECTOR';
+
+export const isSameFix = (a: RouteFix, b: RouteFix): boolean => fixKey(a) === fixKey(b);
 
 const parseDmsComponent = (s: string, degLen: 2 | 3, max: number): number => {
   let deg: number;
@@ -105,15 +104,6 @@ const fetchPoints = (id: string): Promise<PointLookupResult[]> => {
 const fetchAirway = (id: string): Promise<Airway[]> => {
   if (!isValidNavdataIdentifier(id)) return Promise.resolve([]);
   return cachedFetch(airwayCache, id, navdataAirwayUrl(id), [] as Airway[], `airway ${id}`);
-};
-
-const EMPTY_PACK: AirportProcedurePack = { sids: [], stars: [], apps: [] };
-const loadAirportProceduresSafe = async (airport: string): Promise<AirportProcedurePack> => {
-  try {
-    return await loadAirportProcedures(airport);
-  } catch {
-    return EMPTY_PACK;
-  }
 };
 
 export const resolveFixAllCandidates = async (id: string): Promise<RouteFix[]> => {
@@ -287,12 +277,6 @@ export const resolveAirwaySegment = async (
   return null;
 };
 
-const cachedDepartures = async (airport: string): Promise<Procedure[]> =>
-  (await loadAirportProceduresSafe(airport)).sids;
-
-const cachedArrivals = async (airport: string): Promise<Procedure[]> =>
-  (await loadAirportProceduresSafe(airport)).stars;
-
 // Sequences for the chosen transition. When transition is null OR not
 // published, fall back to the trunk; the `fallback` flag tells callers their
 // transition input was silently dropped so they can surface a warning.
@@ -326,6 +310,23 @@ const findFixInSequences = (sequences: Sequence[], fromEnd: boolean): RouteFix |
   return null;
 };
 
+/**
+ * The fix where every runway sequence ends (SID) or starts (STAR), for a procedure without a
+ * trunk: many publish only runway and enroute sequences. Null when the runways differ, or when a
+ * SID ends in a vector.
+ */
+const sharedRunwayFix = (procedure: Procedure, side: SidOrStarKind): RouteFix | null => {
+  const fixes = procedure.sequences
+    .filter((s) => isRunwayTransition(s.transition))
+    .map(({ points }) => {
+      const point = points[side === 'sid' ? points.length - 1 : 0];
+      const c = point && !ARROW_LEGTYPES.includes(point.legType) ? coordPair(point) : null;
+      return c && point.identifier ? { identifier: point.identifier, ...c, label: point.identifier } : null;
+    });
+  const [first] = fixes;
+  return first && fixes.every((f) => f && isSameFix(f, first)) ? first : null;
+};
+
 export interface SidStarInput {
   name: string;
   transition: string | null;
@@ -334,13 +335,13 @@ export interface SidStarInput {
 export interface SidStarResolution {
   procedure: Procedure;
   // SID exit OR STAR entry. May be a synthetic VECTOR-tip for SID, OR null for
-  // radar-vectors-only SIDs (SFO4, GAPP7, OAK6) — the builder treats null as
+  // radar-vectors-only SIDs (SFO4, GAPP7, OAK6): the builder treats null as
   // "exit at the departure airport with a dashed vector hand-off".
   connectingFix: RouteFix | null;
   transition: string | null;
   endsWithVector: boolean;
-  // True when the user supplied a transition that wasn't published; we silently
-  // fell back to the trunk and surface this as a soft error.
+  // True when the user supplied a transition that isn't published. The procedure is
+  // then used as if it was filed without one, and the builder adds a warning.
   transitionFallback: boolean;
 }
 
@@ -391,26 +392,24 @@ const sidVectorTip = (
 
 export type SidOrStarKind = Extract<ProcedureKind, 'sid' | 'star'>;
 
-export const resolveSidStar = async (
+/** `procedures` are the airport's SIDs or STARs, matching `side`. */
+export const resolveSidStar = (
   input: SidStarInput,
   side: SidOrStarKind,
-  airport: string,
-): Promise<SidStarResolution | null> => {
-  const procedures = side === 'sid' ? await cachedDepartures(airport) : await cachedArrivals(airport);
-  const procedure = procedures.find((p) => p.identifier === input.name);
+  procedures: Procedure[],
+): SidStarResolution | null => {
+  const procedure = findProcedure(procedures, input.name);
   if (!procedure) return null;
 
   const { sequences: transitionSeqs, fallback: transitionFallback } =
     sequencesForTransition(procedure, input.transition);
-  // Short-circuit only when the user explicitly named a transition AND we
-  // couldn't satisfy it. Empty transitionSeqs without a named transition is
-  // legitimate for radar-vectors-only SIDs (no trunk, only RW-prefixed
-  // sequences) — the builder bridges from the departure airport.
-  if (input.transition !== null && transitionSeqs.length === 0) return null;
 
   let connectingFix: RouteFix | null = null;
   let endsWithVector = false;
-  if (side === 'sid') {
+  if (transitionSeqs.length === 0) {
+    // No trunk. Stays null for radar-vectors-only SIDs.
+    connectingFix = sharedRunwayFix(procedure, side);
+  } else if (side === 'sid') {
     const tip = sidVectorTip(transitionSeqs, procedure.magneticCorrection ?? 0);
     if (tip) {
       connectingFix = tip;
@@ -430,24 +429,8 @@ export const resolveSidStar = async (
   };
 };
 
-export const prefetchDepartures = (airport: string) => cachedDepartures(airport);
-export const prefetchArrivals = (airport: string) => cachedArrivals(airport);
-
-export const findSidByName = async (
-  airport: string,
-  name: string,
-): Promise<Procedure | null> => {
-  const procs = await cachedDepartures(airport);
-  return procs.find((p) => p.identifier === name) ?? null;
-};
-
-export const findStarByName = async (
-  airport: string,
-  name: string,
-): Promise<Procedure | null> => {
-  const procs = await cachedArrivals(airport);
-  return procs.find((p) => p.identifier === name) ?? null;
-};
+export const findProcedure = (procedures: Procedure[], name: string): Procedure | undefined =>
+  procedures.find((p) => p.identifier === name);
 
 export const procedureHasTransition = (procedure: Procedure, transition: string): boolean =>
   procedure.sequences.some((s) => s.transition === transition);

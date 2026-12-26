@@ -17,7 +17,7 @@ export interface ParseResult {
   tokens: ClassifiedToken[];
 }
 
-const LATLON_RE = /^\d{2,4}[NS]\/?\d{3,5}[EW]$/;
+const LATLON_RE = /^\d{2,6}[NS]\/?\d{3,7}[EW]$/;
 export const FRD_RE = /^[A-Z]{3,5}\d{6}$/;
 const AIRWAY_RE = /^[A-Z]{1,2}\d{1,4}$/;
 

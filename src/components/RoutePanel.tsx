@@ -8,6 +8,14 @@ interface RoutePanelProps {
   result: Route | null;
 }
 
+/** The distance on the en-route line. SID and STAR lengths depend on the runway, which isn't known. */
+const distanceLabel = (route: Route): string => {
+  const nm = `${Math.round(routeTotalNm(route))} NM`;
+  // A radar-vectors SID has no exit fix, so the line starts at the airport.
+  const excluded = [route.sidExitFix && 'SID', route.starProcedure && 'STAR'].filter(Boolean);
+  return excluded.length > 0 ? `${nm} en route, without ${excluded.join('/')}` : nm;
+};
+
 export const RoutePanel: Component<RoutePanelProps> = (props) => {
   const [departure, setDeparture] = createSignal('');
   const [destination, setDestination] = createSignal('');
@@ -113,7 +121,7 @@ export const RoutePanel: Component<RoutePanelProps> = (props) => {
               </div>
             </Show>
             <Show when={result().segments.length > 0}>
-              <div class="text-slate-400">{Math.round(routeTotalNm(result()))} NM</div>
+              <div class="text-slate-400">{distanceLabel(result())}</div>
             </Show>
           </div>
         )}

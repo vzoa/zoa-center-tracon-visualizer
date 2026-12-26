@@ -1,5 +1,6 @@
 import {
   ArrowFeature,
+  fixFeatureKey,
   FixFeature,
   LineSegment,
 } from '~/lib/mapGeometry';
@@ -94,14 +95,14 @@ const pickBetterFix = (a: FixFeature, b: FixFeature): FixFeature =>
   b.properties.text.length > a.properties.text.length ? b : a;
 
 export const aggregateOverlayFixFeatures = (overlays: Overlay[]): FixFeature[] => {
-  const bestByIdentifier = new Map<string, FixFeature>();
+  const bestByKey = new Map<string, FixFeature>();
   for (const overlay of overlays) {
     for (const feat of overlay.fixFeatures) {
-      const id = feat.properties.identifier;
-      if (!id) continue;
-      const existing = bestByIdentifier.get(id);
-      bestByIdentifier.set(id, existing ? pickBetterFix(existing, feat) : feat);
+      if (!feat.properties.identifier) continue;
+      const key = fixFeatureKey(feat);
+      const existing = bestByKey.get(key);
+      bestByKey.set(key, existing ? pickBetterFix(existing, feat) : feat);
     }
   }
-  return Array.from(bestByIdentifier.values());
+  return Array.from(bestByKey.values());
 };
