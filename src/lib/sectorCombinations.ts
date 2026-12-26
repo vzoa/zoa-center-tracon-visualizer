@@ -105,10 +105,11 @@ export function areCommonSectorsCombined(combinations: readonly SectorCombinatio
 
 /**
  * Puts the children of each common combination onto the sector that works its parent, which is
- * another sector if the parent is itself combined. Other combinations stay.
+ * another sector if the parent is itself combined. The children leave their current combinations
+ * first (see {@link splitCommonSectors}), so one that owns a combination doesn't bring its members.
  */
 export function combineCommonSectors(combinations: readonly SectorCombination[]): SectorCombination[] {
-  let next = [...combinations];
+  let next = splitCommonSectors(combinations);
   for (const { parent, children } of COMMON_TRACON_COMBINATIONS) {
     for (const child of children) {
       const owner = buildOwnerMap(next).get(parent) ?? parent;
