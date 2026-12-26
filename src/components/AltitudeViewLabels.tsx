@@ -10,8 +10,7 @@ import {
   Show,
   untrack,
 } from 'solid-js';
-import { Layer, Source, useMapContext } from 'solid-map-gl';
-import type { GeoJSONSource } from 'mapbox-gl';
+import { Layer, Source } from 'solid-map-gl';
 import type { FeatureCollection, Point } from 'geojson';
 import { AppDisplayState, TraconSectorDisplayState } from '~/lib/types';
 import {
@@ -27,6 +26,7 @@ import {
 } from '~/lib/altitudeView';
 import { loadCenterPolygons, loadTraconPolygons } from '~/lib/sectorPolygons';
 import { FitToPolygons } from '~/components/FitToPolygons';
+import { SourceData } from '~/components/SourceData';
 
 interface AltitudeViewLabelsProps {
   view: Accessor<AltitudeView>;
@@ -148,7 +148,7 @@ export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) =>
 
   return (
     <Show when={props.view() !== 'all'}>
-      {/* Initial data only: SyncData keeps it current (see there). */}
+      {/* Initial data only: SourceData keeps it current (see there). */}
       <Source id={SOURCE_ID} source={{ type: 'geojson', data: untrack(data) }}>
         <Layer
           id={LAYER_ID}
@@ -175,42 +175,11 @@ export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) =>
             },
           }}
         />
-        <SyncData data={data()} />
+        <SourceData data={data()} />
       </Source>
       <Show when={props.fitWithBearing !== undefined}>
         <FitToPolygons polygons={visiblePolygons()} bearing={props.fitWithBearing!} />
       </Show>
     </Show>
   );
-};
-
-/**
- * Keeps the label source's data current. solid-map-gl's Source isn't used for updates: it only
- * calls setData while the source reports loaded, so a quick second update (checkbox, combination
- * edit, Low ↔ High) can be dropped, and it throws when the data changes during a base map switch,
- * while the source is briefly gone. A switch then restores the source with the data it had when
- * the switch began, so after a new style loads the current data is set again once the map is idle.
- */
-const SyncData: Component<{ data: FeatureCollection }> = (props) => {
-  const [ctx] = useMapContext();
-  let applied: FeatureCollection | undefined;
-
-  const sync = (data: FeatureCollection) => {
-    const source = ctx.map.getSource(SOURCE_ID) as GeoJSONSource | undefined;
-    if (!source || applied === data) return;
-    source.setData(data);
-    applied = data;
-  };
-
-  createEffect(() => sync(props.data));
-
-  const onStyleLoad = () => (applied = undefined);
-  const onIdle = () => sync(props.data);
-  ctx.map.on('style.load', onStyleLoad);
-  ctx.map.on('idle', onIdle);
-  onCleanup(() => {
-    ctx.map.off('style.load', onStyleLoad);
-    ctx.map.off('idle', onIdle);
-  });
-  return null;
 };

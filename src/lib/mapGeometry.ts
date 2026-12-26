@@ -271,6 +271,17 @@ export interface FixFeature {
   properties: { text: string; identifier: string };
 }
 
+/**
+ * Tells fixes apart by name and position. A name isn't enough: runway names like RW28R exist at many
+ * airports. Compares coordinates to about 0.06 NM, because navdata gave identical ones for the same
+ * fix in every endpoint checked (procedures, points, airways).
+ */
+export const fixKey = (fix: { identifier: string; lat: number; lon: number }): string =>
+  `${fix.identifier}@${fix.lat.toFixed(3)},${fix.lon.toFixed(3)}`;
+
+export const fixFeatureKey = ({ geometry, properties }: FixFeature): string =>
+  fixKey({ identifier: properties.identifier, lon: geometry.coordinates[0], lat: geometry.coordinates[1] });
+
 export interface ArrowFeature {
   type: 'Feature';
   geometry: { type: 'LineString'; coordinates: [number, number][] };

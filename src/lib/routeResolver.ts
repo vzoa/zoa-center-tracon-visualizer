@@ -8,6 +8,7 @@ import {
   coordPair,
   destinationPoint,
   distanceBetween,
+  fixKey,
   isValidCoord,
   manualLegTip,
 } from '~/lib/mapGeometry';
@@ -24,9 +25,7 @@ import { Coord, RouteFix } from '~/lib/routeTypes';
 
 export const VECTOR_FIX_IDENTIFIER = 'VECTOR';
 
-/** Identifiers aren't unique worldwide, so the coordinates count too. */
-export const isSameFix = (a: RouteFix, b: RouteFix): boolean =>
-  a.identifier === b.identifier && distanceBetween(a.lat, a.lon, b.lat, b.lon) < 1;
+export const isSameFix = (a: RouteFix, b: RouteFix): boolean => fixKey(a) === fixKey(b);
 
 const parseDmsComponent = (s: string, degLen: 2 | 3, max: number): number => {
   let deg: number;

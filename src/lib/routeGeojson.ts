@@ -1,6 +1,7 @@
 import {
   continuousLon,
   distanceBetween,
+  fixKey,
   FixFeature,
   greatCircleCoords,
   isValidCoord,
@@ -34,24 +35,25 @@ export interface RouteGeometry {
 
 export const buildRouteGeometry = (route: Route): RouteGeometry => {
   const lineSegments: LineSegment[] = [];
-  const fixById = new Map<string, RouteFix>();
+  const fixByKey = new Map<string, RouteFix>();
   // SID exit / STAR entry fixes are labeled by the procedure renderer; exclude
   // them here so we don't double-label at the same coordinate.
-  const excludeIds = new Set<string>();
-  if (route.sidExitFix) excludeIds.add(route.sidExitFix.identifier);
-  if (route.starEntryFix) excludeIds.add(route.starEntryFix.identifier);
+  const excludeKeys = new Set<string>();
+  if (route.sidExitFix) excludeKeys.add(fixKey(route.sidExitFix));
+  if (route.starEntryFix) excludeKeys.add(fixKey(route.starEntryFix));
 
   const addFix = (f: RouteFix) => {
     if (!isValidCoord(f.lat, f.lon)) return;
-    if (excludeIds.has(f.identifier)) return;
-    const existing = fixById.get(f.identifier);
+    const key = fixKey(f);
+    if (excludeKeys.has(key)) return;
+    const existing = fixByKey.get(key);
     if (!existing) {
-      fixById.set(f.identifier, f);
+      fixByKey.set(key, f);
       return;
     }
     const existingLabelLen = (existing.label ?? existing.identifier).length;
     const newLabelLen = (f.label ?? f.identifier).length;
-    if (newLabelLen > existingLabelLen) fixById.set(f.identifier, f);
+    if (newLabelLen > existingLabelLen) fixByKey.set(key, f);
   };
 
   for (const segment of route.segments) {
@@ -79,7 +81,7 @@ export const buildRouteGeometry = (route: Route): RouteGeometry => {
     }
   }
 
-  const fixFeatures: FixFeature[] = Array.from(fixById.values()).map((f) => ({
+  const fixFeatures: FixFeature[] = Array.from(fixByKey.values()).map((f) => ({
     type: 'Feature',
     geometry: { type: 'Point', coordinates: [f.lon, f.lat] },
     properties: { text: f.label ?? f.identifier, identifier: f.identifier },

@@ -1,7 +1,9 @@
-import { Component, createMemo, For, Show } from 'solid-js';
+import { Component, createMemo, For, Show, untrack } from 'solid-js';
 import { Layer, Source } from 'solid-map-gl';
+import type { FeatureCollection } from 'geojson';
 import { FixFeature, lineSegmentsToFeatures } from '~/lib/mapGeometry';
 import { aggregateOverlayFixFeatures, Overlay, OverlayKind } from '~/lib/overlay';
+import { SourceData } from '~/components/SourceData';
 import { ZOrderAnchor } from '~/components/ZOrderAnchor';
 
 interface AviationOverlayLayersProps {
@@ -22,11 +24,9 @@ const DASH_PATTERN: [number, number] = [4, 3];
 const ANCHOR_LAYER_ID = 'aviation-zorder-anchor';
 
 export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (props) => {
-  // Two fix sources (procedure vs route) instead of one: a single unified source
-  // left initial-mount labels invisible until a later overlay change forced
-  // solid-map-gl's `source.data` effect to re-fire (Mapbox symbol layers added
-  // synchronously right after addSource sometimes fail to render without a
-  // follow-up setData).
+  // Two fix sources (procedure vs route) instead of one: with a single source, the
+  // first labels stayed invisible until the data was set again. (Mapbox symbol layers
+  // added right after addSource sometimes need that. SourceData does it on mount.)
   const procedureFixFeatures = createMemo(() =>
     aggregateOverlayFixFeatures(props.overlays.filter((o) => o.kind !== 'route')),
   );
@@ -146,42 +146,42 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
   );
 };
 
-const FixSource: Component<{ idPrefix: string; features: FixFeature[] }> = (props) => (
-  <Show when={props.features.length > 0}>
-    <Source
-      id={`${props.idPrefix}-fix-source`}
-      source={{
-        type: 'geojson',
-        data: { type: 'FeatureCollection', features: props.features },
-      }}
-    >
-      <Layer
-        id={`${props.idPrefix}-fix-text-layer`}
-        style={{
-          type: 'symbol',
-          layout: {
-            'text-field': ['get', 'text'],
-            'text-rotation-alignment': 'auto',
-            'text-allow-overlap': true,
-            'text-anchor': 'top',
-            'text-size': 12,
-            'text-offset': [0, 0.5],
-          },
-          paint: { 'text-color': '#000000' },
-        }}
-      />
-      <Layer
-        id={`${props.idPrefix}-fix-points`}
-        style={{
-          type: 'circle',
-          paint: {
-            'circle-radius': 4,
-            'circle-color': '#000000',
-            'circle-stroke-width': 1,
-            'circle-stroke-color': '#ffffff',
-          },
-        }}
-      />
-    </Source>
-  </Show>
-);
+const FixSource: Component<{ idPrefix: string; features: FixFeature[] }> = (props) => {
+  const data = createMemo<FeatureCollection>(() => ({ type: 'FeatureCollection', features: props.features }));
+
+  return (
+    <Show when={props.features.length > 0}>
+      {/* Initial data only: SourceData keeps it current (see there). */}
+      <Source id={`${props.idPrefix}-fix-source`} source={{ type: 'geojson', data: untrack(data) }}>
+        <Layer
+          id={`${props.idPrefix}-fix-text-layer`}
+          style={{
+            type: 'symbol',
+            layout: {
+              'text-field': ['get', 'text'],
+              'text-rotation-alignment': 'auto',
+              'text-allow-overlap': true,
+              'text-anchor': 'top',
+              'text-size': 12,
+              'text-offset': [0, 0.5],
+            },
+            paint: { 'text-color': '#000000' },
+          }}
+        />
+        <Layer
+          id={`${props.idPrefix}-fix-points`}
+          style={{
+            type: 'circle',
+            paint: {
+              'circle-radius': 4,
+              'circle-color': '#000000',
+              'circle-stroke-width': 1,
+              'circle-stroke-color': '#ffffff',
+            },
+          }}
+        />
+        <SourceData data={data()} />
+      </Source>
+    </Show>
+  );
+};

@@ -1,5 +1,5 @@
 import { makePersisted } from '@solid-primitives/storage';
-import { Accessor, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
+import { Accessor, batch, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
 import { BEARING_3D_OFFSET, DEFAULT_SETTINGS } from '~/lib/defaults';
 import { Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui-core';
 import { MapStyleSelector } from '~/components/MapStyleSelector';
@@ -69,7 +69,7 @@ import { buildRoute, failedRoute } from '~/lib/routeBuilder';
 import { procedureKey } from '~/lib/procedureGeojson';
 import { buildProcedureOverlays, buildRouteOverlay, filterProcedureForRoute, Overlay } from '~/lib/overlay';
 import { DisplayedFix, FixCandidate } from '~/lib/fixesTypes';
-import { FixFeature } from '~/lib/mapGeometry';
+import { fixFeatureKey, fixKey, FixFeature } from '~/lib/mapGeometry';
 import { latLonTokenToFix, parseFixRadialDistance, resolveFixAllCandidates } from '~/lib/routeResolver';
 import { FRD_RE } from '~/lib/routeParser';
 import { runIfDev } from '~/lib/dev';
@@ -387,6 +387,12 @@ const App: Component = () => {
     });
   };
 
+  const showRoute = (route: Route | null, procedures: RouteProcedureEntry[]) =>
+    batch(() => {
+      setDisplayedRoute(route);
+      setRouteProcedures(procedures);
+    });
+
   // Epoch counter discards stale results when the user submits a new route
   // before the previous one finished resolving.
   let routeSubmitEpoch = 0;
@@ -402,25 +408,15 @@ const App: Component = () => {
       if (route.sidProcedure) entries.push({ procedure: route.sidProcedure, transition: route.sidTransition });
       if (route.starProcedure) entries.push({ procedure: route.starProcedure, transition: route.starTransition });
 
-      // Zap previous route state before applying the new one to force the fix
-      // sources to unmount and remount; setData alone doesn't reliably refresh
-      // Mapbox symbol-layer text on back-to-back submissions.
-      setRouteProcedures([]);
-      setDisplayedRoute(null);
-      setDisplayedRoute(route);
-      setRouteProcedures(entries);
+      showRoute(route, entries);
     } catch (err) {
       if (myEpoch !== routeSubmitEpoch) return;
       console.error('[route] build failed', err);
-      setRouteProcedures([]);
-      setDisplayedRoute(failedRoute(input));
+      showRoute(failedRoute(input), []);
     }
   };
 
-  const handleRouteClear = () => {
-    setRouteProcedures([]);
-    setDisplayedRoute(null);
-  };
+  const handleRouteClear = () => showRoute(null, []);
 
   const mapCenter = (): Coord => {
     const c = viewport().center as unknown;
@@ -468,26 +464,20 @@ const App: Component = () => {
     setDisplayedFixes((prev) => prev.filter((f) => f.id !== id));
   };
 
-  // Identifiers already drawn by procedure/route fix sources — used to suppress
+  // Fixes already drawn by procedure/route fix sources, used to suppress
   // standalone-fix candidates that would otherwise render an overlapping dot
   // and label at the same coord.
-  const overlayFixIdentifiers = createMemo(() => {
-    const ids = new Set<string>();
-    for (const o of overlays()) {
-      for (const f of o.fixFeatures) {
-        if (f.properties.identifier) ids.add(f.properties.identifier);
-      }
-    }
-    return ids;
-  });
+  const overlayFixKeys = createMemo(
+    () => new Set(overlays().flatMap((overlay) => overlay.fixFeatures.map(fixFeatureKey))),
+  );
 
   const standaloneFixFeatures = createMemo<FixFeature[]>(() => {
     const fixes = displayedFixes();
     if (fixes.length === 0) return EMPTY_FIX_FEATURES;
-    const blocked = overlayFixIdentifiers();
+    const blocked = overlayFixKeys();
     const out = fixes.flatMap((entry) =>
       entry.candidates
-        .filter((c) => !blocked.has(c.identifier))
+        .filter((c) => !blocked.has(fixKey(c)))
         .map((c) => ({
           type: 'Feature' as const,
           geometry: { type: 'Point' as const, coordinates: [c.lon, c.lat] as [number, number] },

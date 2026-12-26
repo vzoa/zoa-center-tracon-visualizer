@@ -17,13 +17,17 @@ export const FixesPanel: Component<FixesPanelProps> = (props) => {
     if (isLoading()) return;
     setError(null);
     setIsLoading(true);
+    const submitted = input();
     try {
-      const err = await props.onAdd(input());
+      const err = await props.onAdd(submitted);
       if (err) {
         setError(err);
       } else {
         setInput('');
       }
+    } catch (err) {
+      console.error('[fixes] lookup failed', err);
+      setError(`Could not look up ${submitted.trim()}, try again`);
     } finally {
       setIsLoading(false);
     }
