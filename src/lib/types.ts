@@ -16,15 +16,10 @@ export interface BaseMap {
   showDefault: boolean;
 }
 
-export interface PersistedBaseMapState {
+export interface BaseMapState {
   id: string;
   baseMap: BaseMap;
   checked: boolean;
-}
-
-export interface MountedBaseMapState {
-  id: string;
-  hasMounted: boolean;
 }
 
 /** Which north is up on the map: true (Mapbox default) or magnetic (as on STARS scopes). */

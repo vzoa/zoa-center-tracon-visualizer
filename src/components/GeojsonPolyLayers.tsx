@@ -1,7 +1,7 @@
 import { AppDisplayState, TraconPolyDefinition } from '~/lib/types';
 import { Accessor, Component, For, Show } from 'solid-js';
 import { useMapContext } from 'solid-map-gl';
-import { PolygonLayer } from '~/components/PolygonLayer';
+import { ToggledLayer } from '~/components/ToggledLayer';
 import { GeojsonLayer, useLayerManagement } from '~/lib/useLayerManagement';
 import { getFillExtrusionPaint, getFillPaint, getLinePaint } from '~/lib/utils';
 import { AltitudeView, isSectorInView } from '~/lib/altitudeView';
@@ -49,7 +49,7 @@ export const GeojsonPolyLayers: Component<
         return (
           <Show when={shouldRender(layer)}>
             <Show when={!props.is3D()}>
-              <PolygonLayer
+              <ToggledLayer
                 id={`${layerId}_line`}
                 beforeId={beforeId()}
                 style={{
@@ -59,7 +59,7 @@ export const GeojsonPolyLayers: Component<
                 }}
                 visible={isVisible(layer) && shownInView(layer)}
               />
-              <PolygonLayer
+              <ToggledLayer
                 id={`${layerId}_fill`}
                 beforeId={beforeId()}
                 style={{
@@ -71,7 +71,7 @@ export const GeojsonPolyLayers: Component<
               />
             </Show>
             <Show when={props.is3D()}>
-              <PolygonLayer
+              <ToggledLayer
                 id={`${layerId}_fill-extrusion`}
                 beforeId={beforeId()}
                 style={{

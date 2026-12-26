@@ -1,7 +1,7 @@
 import { Component, ComponentProps, onMount } from 'solid-js';
 import { Layer, useMapContext } from 'solid-map-gl';
 
-type PolygonLayerProps = ComponentProps<typeof Layer> & { id: string; visible: boolean };
+type ToggledLayerProps = ComponentProps<typeof Layer> & { id: string; visible: boolean };
 
 /**
  * A `Layer` that can mount hidden. solid-map-gl adds every layer shown and applies only later
@@ -9,7 +9,7 @@ type PolygonLayerProps = ComponentProps<typeof Layer> & { id: string; visible: b
  * switch: transparent, but still found by the hover popup. (`layout.visibility` in the style
  * doesn't work: solid-map-gl prefixes layout keys with the layer type.)
  */
-export const PolygonLayer: Component<PolygonLayerProps> = (props) => {
+export const ToggledLayer: Component<ToggledLayerProps> = (props) => {
   const [ctx] = useMapContext();
   // `Layer` adds its layer while rendering, so the layer exists by now.
   onMount(() => {

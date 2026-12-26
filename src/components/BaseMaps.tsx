@@ -1,18 +1,18 @@
-import { Layer, Source } from 'solid-map-gl';
-import { Component, For, Show } from 'solid-js';
-import { MountedBaseMapState, PersistedBaseMapState } from '~/lib/types';
+import { Source } from 'solid-map-gl';
+import { Component, For } from 'solid-js';
+import { ToggledLayer } from '~/components/ToggledLayer';
+import { ZOrderAnchor } from '~/components/ZOrderAnchor';
+import { BaseMapState } from '~/lib/types';
 
-interface BasemapsProps {
-  persistedMapsState: PersistedBaseMapState[];
-  mountedMapsState: MountedBaseMapState[];
-}
+const ANCHOR_LAYER_ID = 'base-map-zorder-anchor';
 
-export const BaseMaps: Component<BasemapsProps> = (props) => {
+/** Must be rendered before the app's other layers, which are drawn over the base maps. */
+export const BaseMaps: Component<{ baseMaps: BaseMapState[] }> = (props) => {
   return (
-    <For each={props.persistedMapsState}>
-      {(map) => {
-        let mountedState = props.mountedMapsState.find((m) => m.id === map.id);
-        return (
+    <>
+      <ZOrderAnchor id={ANCHOR_LAYER_ID} />
+      <For each={props.baseMaps}>
+        {(map) => (
           <Source
             id={map.baseMap.name}
             source={{
@@ -20,19 +20,19 @@ export const BaseMaps: Component<BasemapsProps> = (props) => {
               url: map.baseMap.url,
             }}
           >
-            <Show when={mountedState?.hasMounted}>
-              <Layer
-                id={map.baseMap.name}
-                style={{
-                  'source-layer': map.baseMap.sourceLayer,
-                  type: 'line',
-                }}
-                visible={map.checked}
-              />
-            </Show>
+            {/* Mapbox loads no tiles for a hidden layer. */}
+            <ToggledLayer
+              id={map.baseMap.name}
+              beforeId={ANCHOR_LAYER_ID}
+              style={{
+                'source-layer': map.baseMap.sourceLayer,
+                type: 'line',
+              }}
+              visible={map.checked}
+            />
           </Source>
-        );
-      }}
-    </For>
+        )}
+      </For>
+    </>
   );
 };

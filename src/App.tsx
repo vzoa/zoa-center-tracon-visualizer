@@ -16,9 +16,8 @@ import {
   AppDisplayState,
   CenterAreaDefinition,
   FillPaint,
-  MountedBaseMapState,
   NorthReference,
-  PersistedBaseMapState,
+  BaseMapState,
   PopupState,
   SectorCombination,
   Settings,
@@ -39,7 +38,7 @@ import 'mapbox-gl/dist/mapbox-gl.css';
 
 import { BaseMaps } from '~/components/BaseMaps';
 import { BaseMapColorSync } from '~/components/BaseMapColorSync';
-import { StyleSwitchFix } from '~/components/StyleSwitchFix';
+import { MapStyleSwitch } from '~/components/MapStyleSwitch';
 import { GeojsonPolySources } from '~/components/GeojsonPolySources';
 import { GeojsonPolyLayers, POLYGON_ZORDER_ANCHOR } from '~/components/GeojsonPolyLayers';
 import { ZOrderAnchor } from '~/components/ZOrderAnchor';
@@ -73,6 +72,7 @@ import { fixFeatureKey, fixKey, FixFeature } from '~/lib/mapGeometry';
 import { latLonTokenToFix, parseFixRadialDistance, resolveFixAllCandidates } from '~/lib/routeResolver';
 import { FRD_RE } from '~/lib/routeParser';
 import { runIfDev } from '~/lib/dev';
+import { baseMapStorage, mapStyleStorage } from '~/lib/savedMapSettings';
 import {
   getURLStateParam,
   decodeStateFromURL,
@@ -145,21 +145,20 @@ const App: Component = () => {
   const [mapStyle, setMapStyle] = makePersisted(createSignal(initialMap.mapStyle), {
     name: 'mapStyle',
     storage,
+    ...mapStyleStorage,
   });
+  // The map starts with this style. MapStyleSwitch applies later ones.
+  const initialStyleUrl = mapStyle().value;
 
-  const [persistedBaseMaps, setPersistedBaseMaps] = makePersisted(
-    createStore<PersistedBaseMapState[]>(
+  const [baseMaps, setBaseMaps] = makePersisted(
+    createStore<BaseMapState[]>(
       BASE_MAPS.map((m) => ({
         id: m.name,
         baseMap: m,
         checked: initialMap.baseMaps.includes(m.name),
       })),
     ),
-    { name: 'baseMaps', storage },
-  );
-
-  const [mountedBaseMaps, setMountedBaseMaps] = createStore<MountedBaseMapState[]>(
-    persistedBaseMaps.map((m) => ({ id: m.baseMap.name, hasMounted: m.checked })),
+    { name: 'baseMaps', storage, ...baseMapStorage },
   );
 
   const [cursor, setCursor] = createSignal('grab');
@@ -673,26 +672,12 @@ const App: Component = () => {
 
             <Section header="Base Maps">
               <div class="flex flex-col space-y-1">
-                <For each={persistedBaseMaps}>
+                <For each={baseMaps}>
                   {(m) => (
                     <Checkbox
                       label={m.baseMap.name}
                       checked={m.checked}
-                      onChange={(val: boolean) => {
-                        setPersistedBaseMaps(
-                          (m1) => m1.id === m.id,
-                          produce((m2) => {
-                            m2.checked = val;
-                          }),
-                        );
-                        let persisted = persistedBaseMaps.find((m1) => m1.id == m.id);
-                        setMountedBaseMaps(
-                          (m1) => m1.id === m.id,
-                          produce((m2) => {
-                            m2.hasMounted = m2.hasMounted || persisted!.checked;
-                          }),
-                        );
-                      }}
+                      onChange={(val: boolean) => setBaseMaps((other) => other.id === m.id, 'checked', val)}
                     />
                   )}
                 </For>
@@ -986,7 +971,7 @@ const App: Component = () => {
               altitudeView={altitudeView}
               mapDisplay={() => ({
                 mapStyle: mapStyle(),
-                baseMaps: persistedBaseMaps.filter((m) => m.checked).map((m) => m.id),
+                baseMaps: baseMaps.filter((m) => m.checked).map((m) => m.id),
                 northReference: northReference(),
               })}
             />
@@ -1050,7 +1035,7 @@ const App: Component = () => {
           <MapGL
             options={{
               accessToken: import.meta.env.VITE_MAPBOX_KEY,
-              style: mapStyle().value,
+              style: initialStyleUrl,
             }}
             viewport={viewport()}
             onViewportChange={handleViewportChange}
@@ -1060,36 +1045,37 @@ const App: Component = () => {
             onMouseMove={altitudeHover}
             cursorStyle={cursor()}
           >
-            <StyleSwitchFix />
-            <BaseMaps persistedMapsState={persistedBaseMaps} mountedMapsState={mountedBaseMaps} />
-            <BaseMapColorSync isDark={mapStyle().label === 'World Dark'} />
-            <GeojsonPolySources sources={allSources} />
-            <GeojsonPolyLayers
-              displayStateStore={allStore}
-              type="tracon"
-              allPolys={TRACON_POLY_DEFINITIONS}
-              is3D={is3D}
-              altitudeView={altitudeView}
-              owners={traconOwners}
-            />
-            <GeojsonPolyLayers
-              displayStateStore={allStore}
-              type="center"
-              is3D={is3D}
-              altitudeView={altitudeView}
-              owners={centerOwners}
-            />
-            {/* Polygon layers mounted later (new TRACON config, 2D ↔ 3D) insert below this. */}
-            <ZOrderAnchor id={POLYGON_ZORDER_ANCHOR} />
-            <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
-            <AltitudeViewLabels
-              view={altitudeView}
-              store={allStore}
-              centerOwners={centerOwners}
-              traconOwners={traconOwners}
-              isDark={mapStyle().label === 'World Dark'}
-              fitWithBearing={embedView ? northBearing() : undefined}
-            />
+            <MapStyleSwitch initialUrl={initialStyleUrl} styleUrl={mapStyle().value}>
+              <BaseMaps baseMaps={baseMaps} />
+              <BaseMapColorSync isDark={mapStyle().label === 'World Dark'} />
+              <GeojsonPolySources sources={allSources} />
+              <GeojsonPolyLayers
+                displayStateStore={allStore}
+                type="tracon"
+                allPolys={TRACON_POLY_DEFINITIONS}
+                is3D={is3D}
+                altitudeView={altitudeView}
+                owners={traconOwners}
+              />
+              <GeojsonPolyLayers
+                displayStateStore={allStore}
+                type="center"
+                is3D={is3D}
+                altitudeView={altitudeView}
+                owners={centerOwners}
+              />
+              {/* Polygon layers mounted later (new TRACON config, 2D ↔ 3D) insert below this. */}
+              <ZOrderAnchor id={POLYGON_ZORDER_ANCHOR} />
+              <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
+              <AltitudeViewLabels
+                view={altitudeView}
+                store={allStore}
+                centerOwners={centerOwners}
+                traconOwners={traconOwners}
+                isDark={mapStyle().label === 'World Dark'}
+                fitWithBearing={embedView ? northBearing() : undefined}
+              />
+            </MapStyleSwitch>
           </MapGL>
         </div>
       </div>
