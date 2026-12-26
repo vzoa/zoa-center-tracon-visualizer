@@ -1059,7 +1059,14 @@ export const TRACON_AREA_PARENTS: Partial<Record<TraconAirspaceConfigDependentGr
 };
 
 /** The areas that "Combine all NCT" puts onto one sector. */
-export const NCT_AREAS: TraconAirspaceConfigDependentGroup[] = ['Area A', 'Area B', 'Area C', 'Area D', 'Area E CA'];
+export const NCT_AREAS: TraconAirspaceConfigDependentGroup[] = [
+  'Area A',
+  'Area B',
+  'Area C',
+  'Area D',
+  'Area E CA',
+  'Area E NV',
+];
 export const NCT_PARENT: TraconSectorName = 'Boulder';
 
 export const SECTOR_AREA_MAP = new Map<string, string>([
