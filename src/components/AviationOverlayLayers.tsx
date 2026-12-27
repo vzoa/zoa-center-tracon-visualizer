@@ -44,6 +44,7 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
         {(overlay) => {
           const lineFeatures = createMemo(() => lineSegmentsToFeatures(overlay.lineSegments));
           const hasSegments = () => overlay.lineSegments.some((s) => s.coords.length >= 2);
+          const hasDashes = () => overlay.lineSegments.some((s) => s.dashed && s.coords.length >= 2);
           const hasArrows = () => overlay.arrowFeatures.length > 0;
           const kind = overlay.kind;
           const id = overlay.id;
@@ -68,19 +69,21 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
                       paint: { 'line-color': '#ffffff', 'line-width': CASING_WIDTH },
                     }}
                   />
-                  <Layer
-                    id={`${kind}-line-casing-dash-${id}`}
-                    beforeId={ANCHOR_LAYER_ID}
-                    style={{
-                      type: 'line',
-                      filter: ['==', ['get', 'dashed'], true],
-                      paint: {
-                        'line-color': '#ffffff',
-                        'line-width': CASING_WIDTH,
-                        'line-dasharray': DASH_PATTERN,
-                      },
-                    }}
-                  />
+                  <Show when={hasDashes()}>
+                    <Layer
+                      id={`${kind}-line-casing-dash-${id}`}
+                      beforeId={ANCHOR_LAYER_ID}
+                      style={{
+                        type: 'line',
+                        filter: ['==', ['get', 'dashed'], true],
+                        paint: {
+                          'line-color': '#ffffff',
+                          'line-width': CASING_WIDTH,
+                          'line-dasharray': DASH_PATTERN,
+                        },
+                      }}
+                    />
+                  </Show>
                   <Layer
                     id={`${kind}-line-${id}`}
                     beforeId={ANCHOR_LAYER_ID}
@@ -90,19 +93,21 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
                       paint: { 'line-color': color, 'line-width': LINE_WIDTH },
                     }}
                   />
-                  <Layer
-                    id={`${kind}-line-dash-${id}`}
-                    beforeId={ANCHOR_LAYER_ID}
-                    style={{
-                      type: 'line',
-                      filter: ['==', ['get', 'dashed'], true],
-                      paint: {
-                        'line-color': color,
-                        'line-width': LINE_WIDTH,
-                        'line-dasharray': DASH_PATTERN,
-                      },
-                    }}
-                  />
+                  <Show when={hasDashes()}>
+                    <Layer
+                      id={`${kind}-line-dash-${id}`}
+                      beforeId={ANCHOR_LAYER_ID}
+                      style={{
+                        type: 'line',
+                        filter: ['==', ['get', 'dashed'], true],
+                        paint: {
+                          'line-color': color,
+                          'line-width': LINE_WIDTH,
+                          'line-dasharray': DASH_PATTERN,
+                        },
+                      }}
+                    />
+                  </Show>
                 </Source>
               </Show>
 
