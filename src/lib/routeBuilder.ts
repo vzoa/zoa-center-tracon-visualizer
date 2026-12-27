@@ -2,6 +2,7 @@ import { AirportProcedurePack, isUnknownAirport, loadAirportProcedures } from '~
 import { coordPair } from '~/lib/mapGeometry';
 import { parseRoute, ClassifiedToken } from '~/lib/routeParser';
 import {
+  fetchAirway,
   findProcedure,
   isSameFix,
   latLonTokenToFix,
@@ -116,6 +117,20 @@ const resolveBodyToken = async (
   return resolveFix(tok.raw, anchor);
 };
 
+/**
+ * Starts the lookups together. The build loop goes one token at a time, because each needs the fix
+ * before it, and then finds the responses in the resolver's cache. The loop also reports errors.
+ */
+const prefetchBodyTokens = (tokens: BodyToken[]): void => {
+  tokens.forEach((tok, i) => {
+    if (tok.type === 'dct') return;
+    // Usually not needed: the airway's response includes the fix where the route leaves it.
+    if (tok.type === 'fix' && tokens[i - 1]?.type === 'airway') return;
+    const lookup = tok.type === 'airway' ? fetchAirway(tok.raw) : resolveBodyToken(tok, null);
+    lookup.catch(() => {});
+  });
+};
+
 /** A route with only an endpoint pair: nothing drawn, no procedures. */
 const emptyRoute = (input: RouteInput): Route => ({
   departure: input.departure,
@@ -190,6 +205,7 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
     ...tokens.slice(bodyStart, bodyEnd),
     ...transitionAsFix(star),
   ];
+  prefetchBodyTokens(bodyTokens);
 
   let sidProcedure: Route['sidProcedure'] = null;
   let sidTransition: string | null = null;

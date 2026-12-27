@@ -101,7 +101,7 @@ const fetchPoints = (id: string): Promise<PointLookupResult[]> => {
   return cachedFetch(pointCache, id, navdataPointUrl(id), [] as PointLookupResult[], `point ${id}`);
 };
 
-const fetchAirway = (id: string): Promise<Airway[]> => {
+export const fetchAirway = (id: string): Promise<Airway[]> => {
   if (!isValidNavdataIdentifier(id)) return Promise.resolve([]);
   return cachedFetch(airwayCache, id, navdataAirwayUrl(id), [] as Airway[], `airway ${id}`);
 };

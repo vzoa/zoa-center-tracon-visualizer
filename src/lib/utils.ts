@@ -15,11 +15,18 @@ export function getLayerColor(baseColor: string, isDisplayed: boolean): string {
   return isDisplayed ? baseColor : 'transparent';
 }
 
+// Hidden 2D layers get opacity 0, because Mapbox still draws a transparent color. The popup's
+// queryRenderedFeatures finds them anyway, and isTransparentFill recognizes them by their color.
 export function getLinePaint(color: string, isDisplayed: boolean) {
   return {
     'line-color': getLayerColor(color, isDisplayed),
+    'line-opacity': isDisplayed ? 1.0 : 0,
     'line-width': 2,
     'line-color-transition': {
+      duration: 0,
+      delay: 0,
+    },
+    'line-opacity-transition': {
       duration: 0,
       delay: 0,
     },
@@ -29,7 +36,7 @@ export function getLinePaint(color: string, isDisplayed: boolean) {
 export function getFillPaint(color: string, isDisplayed: boolean) {
   return {
     'fill-color': getLayerColor(color, isDisplayed),
-    'fill-opacity': isDisplayed ? 0.2 : 1.0,
+    'fill-opacity': isDisplayed ? 0.2 : 0,
     'fill-color-transition': {
       duration: 0,
       delay: 0,
