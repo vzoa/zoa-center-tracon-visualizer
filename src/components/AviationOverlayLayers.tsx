@@ -1,7 +1,7 @@
 import { Component, createMemo, For, Show, untrack } from 'solid-js';
 import { Layer, Source } from 'solid-map-gl';
 import type { FeatureCollection } from 'geojson';
-import { FixFeature, lineSegmentsToFeatures } from '~/lib/mapGeometry';
+import { fixFeatureKey, FixFeature, lineSegmentsToFeatures } from '~/lib/mapGeometry';
 import { aggregateOverlayFixFeatures, Overlay, OverlayKind } from '~/lib/overlay';
 import { SourceData } from '~/components/SourceData';
 import { ZOrderAnchor } from '~/components/ZOrderAnchor';
@@ -22,6 +22,7 @@ const LINE_WIDTH = 3;
 const CASING_WIDTH = LINE_WIDTH + 2;
 const DASH_PATTERN: [number, number] = [4, 3];
 const ANCHOR_LAYER_ID = 'aviation-zorder-anchor';
+const ROUTE_ANCHOR_LAYER_ID = 'route-zorder-anchor';
 
 export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (props) => {
   // Two fix sources (procedure vs route) instead of one: with a single source, the
@@ -30,13 +31,19 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
   const procedureFixFeatures = createMemo(() =>
     aggregateOverlayFixFeatures(props.overlays.filter((o) => o.kind !== 'route')),
   );
-  const routeFixFeatures = createMemo(() =>
-    aggregateOverlayFixFeatures(props.overlays.filter((o) => o.kind === 'route')),
-  );
+  // Without the fixes that a procedure labels: a route can pass a fix of another route's SID or STAR.
+  const routeFixFeatures = createMemo(() => {
+    const labelled = new Set(procedureFixFeatures().map(fixFeatureKey));
+    return aggregateOverlayFixFeatures(props.overlays.filter((o) => o.kind === 'route')).filter(
+      (f) => !labelled.has(fixFeatureKey(f)),
+    );
+  });
 
   return (
     <>
-      {/* Overlay line/arrow layers insert below this so they sit under the fix
+      {/* Route lines insert below this, so that a route added later stays under the procedures. */}
+      <ZOrderAnchor id={ROUTE_ANCHOR_LAYER_ID} />
+      {/* Procedure line/arrow layers insert below this so they sit under the fix
           text/points (which mount conditionally). */}
       <ZOrderAnchor id={ANCHOR_LAYER_ID} />
 
@@ -48,7 +55,8 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
           const hasArrows = () => overlay.arrowFeatures.length > 0;
           const kind = overlay.kind;
           const id = overlay.id;
-          const color = KIND_LINE_COLOR[kind];
+          const color = overlay.color ?? KIND_LINE_COLOR[kind];
+          const beforeId = kind === 'route' ? ROUTE_ANCHOR_LAYER_ID : ANCHOR_LAYER_ID;
 
           return (
             <>
@@ -62,7 +70,7 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
                 >
                   <Layer
                     id={`${kind}-line-casing-${id}`}
-                    beforeId={ANCHOR_LAYER_ID}
+                    beforeId={beforeId}
                     style={{
                       type: 'line',
                       filter: ['==', ['get', 'dashed'], false],
@@ -72,7 +80,7 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
                   <Show when={hasDashes()}>
                     <Layer
                       id={`${kind}-line-casing-dash-${id}`}
-                      beforeId={ANCHOR_LAYER_ID}
+                      beforeId={beforeId}
                       style={{
                         type: 'line',
                         filter: ['==', ['get', 'dashed'], true],
@@ -86,7 +94,7 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
                   </Show>
                   <Layer
                     id={`${kind}-line-${id}`}
-                    beforeId={ANCHOR_LAYER_ID}
+                    beforeId={beforeId}
                     style={{
                       type: 'line',
                       filter: ['==', ['get', 'dashed'], false],
@@ -96,7 +104,7 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
                   <Show when={hasDashes()}>
                     <Layer
                       id={`${kind}-line-dash-${id}`}
-                      beforeId={ANCHOR_LAYER_ID}
+                      beforeId={beforeId}
                       style={{
                         type: 'line',
                         filter: ['==', ['get', 'dashed'], true],
@@ -121,7 +129,7 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
                 >
                   <Layer
                     id={`${kind}-arrow-casing-${id}`}
-                    beforeId={ANCHOR_LAYER_ID}
+                    beforeId={beforeId}
                     style={{
                       type: 'line',
                       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -130,7 +138,7 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
                   />
                   <Layer
                     id={`${kind}-arrow-${id}`}
-                    beforeId={ANCHOR_LAYER_ID}
+                    beforeId={beforeId}
                     style={{
                       type: 'line',
                       layout: { 'line-cap': 'round', 'line-join': 'round' },

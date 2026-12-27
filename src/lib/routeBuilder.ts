@@ -1,5 +1,6 @@
 import { AirportProcedurePack, isUnknownAirport, loadAirportProcedures } from '~/lib/procedureApi';
 import { coordPair } from '~/lib/mapGeometry';
+import { isRunwayTransition } from '~/lib/routeFilter';
 import { parseRoute, ClassifiedToken } from '~/lib/routeParser';
 import {
   fetchAirway,
@@ -99,13 +100,13 @@ const detectTail = (tokens: ClassifiedToken[], stars: Procedure[], reservedHead:
 };
 
 interface BodyToken extends Pick<ClassifiedToken, 'raw' | 'type'> {
-  /** Has a warning already, so it gives no error when it isn't a known fix. */
-  isUnpublishedTransition?: boolean;
+  /** The route has an error about it already, so it gives no second one when it isn't a known fix. */
+  isReported?: boolean;
 }
 
 const transitionAsFix = (resolved: SidStarResolution | null): BodyToken[] =>
   resolved?.transitionFallback && resolved.transition
-    ? [{ raw: resolved.transition, type: 'fix', isUnpublishedTransition: true }]
+    ? [{ raw: resolved.transition, type: 'fix', isReported: true }]
     : [];
 
 const resolveBodyToken = async (
@@ -144,12 +145,6 @@ const emptyRoute = (input: RouteInput): Route => ({
   sidExitFix: null,
   starEntryFix: null,
   errors: [],
-});
-
-/** What to show when `buildRoute` throws, in place of the previous route. */
-export const failedRoute = (input: RouteInput): Route => ({
-  ...emptyRoute(input),
-  errors: [{ token: `${input.departure} to ${input.destination}`, reason: 'Could not build this route' }],
 });
 
 const airportErrors = (airport: string, pack: AirportProcedurePack, coord: Coord | null): RouteError[] => {
@@ -195,14 +190,21 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
   const tail = detectTail(tokens, destPack.stars, head.consumedTokens);
   const sid = head.sidInput && resolveSidStar(head.sidInput, 'sid', depPack.sids);
   const star = tail.starInput && resolveSidStar(tail.starInput, 'star', destPack.stars);
+  // The runway positions, where the SID's lines start, come from the approaches.
+  if (depPack.failed.includes('app') && sid?.procedure.sequences.some((s) => isRunwayTransition(s.transition))) {
+    errors.push({ token: input.departure, reason: 'Could not load approaches, try again' });
+  }
 
   const bodyStart = head.consumedTokens;
   // Clamp to empty when head/tail co-own the boundary token (see detectTail).
   const bodyEnd = Math.max(bodyStart, tokens.length - tail.consumedTokens);
+  // Without the list of SIDs or STARs, the name of one looks like an unknown fix.
+  const mayBeProcedure = (tok: ClassifiedToken) =>
+    (sidsFailed && tok === tokens[0]) || (starsFailed && tok === tokens[tokens.length - 1]);
   // A transition that isn't published may still be a fix on the route (`SSTIK5.EBAYE`).
   const bodyTokens: BodyToken[] = [
     ...transitionAsFix(sid),
-    ...tokens.slice(bodyStart, bodyEnd),
+    ...tokens.slice(bodyStart, bodyEnd).map((tok) => ({ ...tok, isReported: mayBeProcedure(tok) })),
     ...transitionAsFix(star),
   ];
   prefetchBodyTokens(bodyTokens);
@@ -343,7 +345,7 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
 
     const fix = await resolveBodyToken(tok, anchor);
     if (!fix) {
-      if (!tok.isUnpublishedTransition) {
+      if (!tok.isReported) {
         errors.push({ token: tok.raw, reason: `Could not resolve ${tok.type}` });
       }
       i += 1;

@@ -1,14 +1,14 @@
 import { Component } from 'solid-js';
 import { MenuDropdown } from './MenuDropdown';
 import { RoutePanel } from './RoutePanel';
-import { Route, RouteInput } from '~/lib/routeTypes';
+import { DisplayedRoute, RouteAddResult, RouteInput } from '~/lib/routeTypes';
 
 interface RouteDropdownProps {
   isOpen: boolean;
   onClose: () => void;
-  onRouteSubmit: (input: RouteInput) => Promise<void> | void;
-  onRouteClear: () => void;
-  routeResult: Route | null;
+  routes: DisplayedRoute[];
+  onRouteAdd: (input: RouteInput) => Promise<RouteAddResult>;
+  onRouteRemove: (id: string) => void;
 }
 
 export const RouteDropdown: Component<RouteDropdownProps> = (props) => (
@@ -19,10 +19,6 @@ export const RouteDropdown: Component<RouteDropdownProps> = (props) => (
     height="max-h-[60vh]"
     toggleDataAttr="data-route-toggle"
   >
-    <RoutePanel
-      onSubmit={props.onRouteSubmit}
-      onClear={props.onRouteClear}
-      result={props.routeResult}
-    />
+    <RoutePanel routes={props.routes} onAdd={props.onRouteAdd} onRemove={props.onRouteRemove} />
   </MenuDropdown>
 );
