@@ -41,9 +41,10 @@ export const FixesPanel: Component<FixesPanelProps> = (props) => {
           <input
             type="text"
             value={input()}
+            readOnly={isLoading()}
             onInput={(e) => setInput(e.currentTarget.value.toUpperCase())}
             placeholder="PIRAT"
-            class="flex-1 bg-slate-700 text-white px-2 py-1 rounded border border-slate-600 focus:border-blue-400 focus:outline-none uppercase font-mono text-sm"
+            class="flex-1 bg-slate-700 text-white px-2 py-1 rounded border border-slate-600 focus:border-blue-400 focus:outline-none read-only:opacity-60 uppercase font-mono text-sm"
           />
           <button
             type="submit"

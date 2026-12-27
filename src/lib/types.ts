@@ -308,6 +308,8 @@ export interface AirportSection {
   isExpanded: boolean;
   /** Magnetic courses are then drawn as if they were true. */
   variationFailed: boolean;
+  /** SIDs are then drawn without the legs from the runway: its position comes from the approaches. */
+  runwaysFailed: boolean;
   subsections: {
     sids: ProcedureSubsection;
     stars: ProcedureSubsection;

@@ -25,11 +25,6 @@ export type RouteSegment =
       fixes: RouteFix[];
     };
 
-export interface RouteProcedureEntry {
-  procedure: Procedure;
-  transition: string | null;
-}
-
 export interface RouteError {
   token: string;
   reason: string;
@@ -56,4 +51,22 @@ export interface RouteInput {
   departure: string;
   destination: string;
   raw: string;
+}
+
+/** A route in the list and on the map. */
+export interface DisplayedRoute {
+  id: string;
+  /** Higher for a route that was built later. A route that is built again keeps its place in the list. */
+  buildNumber: number;
+  color: string;
+  route: Route;
+}
+
+/**
+ * An added route can have errors too: then only a part of it is drawn. Not added and no errors: the
+ * user removed the route while it was being built again.
+ */
+export interface RouteAddResult {
+  added: boolean;
+  errors: RouteError[];
 }

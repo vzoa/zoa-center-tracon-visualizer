@@ -1,0 +1,90 @@
+import { Component, createSignal, onMount, Show } from 'solid-js';
+import { ChevronRight, X } from 'lucide-solid';
+import { RouteProblems } from '~/components/RouteProblems';
+import { routeTotalNm } from '~/lib/routeGeojson';
+import { DisplayedRoute, Route } from '~/lib/routeTypes';
+import { cn } from '~/lib/utils';
+
+interface RouteListItemProps {
+  entry: DisplayedRoute;
+  onRemove: () => void;
+}
+
+/** The distance on the en-route line. SID and STAR lengths depend on the runway, which isn't known. */
+const distanceLabel = (route: Route): string => {
+  const nm = `${Math.round(routeTotalNm(route))} NM`;
+  // A radar-vectors SID has no exit fix, so the line starts at the airport.
+  const excluded = [route.sidExitFix && 'SID', route.starProcedure && 'STAR'].filter(Boolean);
+  return excluded.length > 0 ? `${nm} en route, without ${excluded.join('/')}` : nm;
+};
+
+export const RouteListItem: Component<RouteListItemProps> = (props) => {
+  const route = () => props.entry.route;
+  const problemCount = () => route().errors.length;
+  const text = () => route().raw || 'Direct';
+  // Problems have to be seen right after adding the route, also when the list is long.
+  const [isExpanded, setIsExpanded] = createSignal(problemCount() > 0);
+  let ref!: HTMLDivElement;
+  onMount(() => {
+    if (problemCount() > 0) ref.scrollIntoView({ block: 'nearest' });
+  });
+
+  return (
+    <div ref={ref} class="bg-slate-700 px-2 py-1 rounded scroll-mb-4">
+      <div class="flex items-start">
+        <button
+          type="button"
+          onClick={() => setIsExpanded((v) => !v)}
+          aria-expanded={isExpanded()}
+          title={isExpanded() ? undefined : text()}
+          class="flex items-start flex-1 min-w-0 text-left cursor-pointer"
+        >
+          <ChevronRight
+            size={16}
+            class={cn('mt-0.5 mr-1 shrink-0 text-slate-300 transition-transform', isExpanded() && 'rotate-90')}
+          />
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center space-x-2">
+              <span
+                class="w-3 h-3 rounded-sm shrink-0 border border-white/60"
+                style={{ 'background-color': props.entry.color }}
+              />
+              <span class="text-white font-mono text-sm">
+                {route().departure} → {route().destination}
+              </span>
+              <Show when={problemCount() > 0}>
+                <span class="text-red-300 text-xs">
+                  {problemCount()} {problemCount() === 1 ? 'problem' : 'problems'}
+                </span>
+              </Show>
+            </div>
+            <Show when={!isExpanded()}>
+              <div class="text-slate-300 font-mono text-xs truncate">{text()}</div>
+            </Show>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={props.onRemove}
+          class="text-red-400 hover:text-red-300 focus:outline-none cursor-pointer shrink-0 ml-2 mt-0.5"
+          title="Remove"
+          aria-label={`Remove ${route().departure} to ${route().destination} ${text()}`}
+        >
+          <X size={16} />
+        </button>
+      </div>
+      {/* Outside the button, so that the text can be selected and copied. */}
+      <Show when={isExpanded()}>
+        <div class="pl-5 pb-1 space-y-1">
+          <div class="text-slate-200 font-mono text-xs wrap-break-word">{text()}</div>
+          <Show when={route().segments.length > 0}>
+            <div class="text-slate-400 text-xs">{distanceLabel(route())}</div>
+          </Show>
+          <Show when={problemCount() > 0}>
+            <RouteProblems errors={route().errors} />
+          </Show>
+        </div>
+      </Show>
+    </div>
+  );
+};

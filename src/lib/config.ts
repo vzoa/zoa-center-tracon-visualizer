@@ -159,6 +159,9 @@ export const DEFAULT_VIEWPORT: Viewport = {
 export const NAVDATA_API_URL = 'https://navdata.oakartcc.org';
 export const NAVDATA_API_VERSION = 'v1';
 
+/** Line colors of the filed routes, in the order they are used. Not close to the SID, STAR and APP colors. */
+export const ROUTE_COLORS = ['#3b82f6', '#ef4444', '#22d3ee', '#f472b6', '#92400e', '#a3e635'];
+
 const NAVDATA_PATH_BY_KIND: Record<ProcedureKind, string> = {
   sid: 'departures',
   star: 'arrivals',

@@ -3,7 +3,7 @@ import { ProceduresDropdown } from './ProceduresDropdown';
 import { RouteDropdown } from './RouteDropdown';
 import { FixesDropdown } from './FixesDropdown';
 import { Procedure } from '~/lib/types';
-import { Route, RouteInput } from '~/lib/routeTypes';
+import { DisplayedRoute, RouteAddResult, RouteInput } from '~/lib/routeTypes';
 import { DisplayedFix } from '~/lib/fixesTypes';
 
 export type OpenMenu = 'procedures' | 'route' | 'fixes' | null;
@@ -12,9 +12,9 @@ interface TopMenuBarProps {
   openMenu: OpenMenu;
   setOpenMenu: (m: OpenMenu) => void;
   onProcedureToggle: (procedure: Procedure, isDisplayed: boolean) => void;
-  onRouteSubmit: (input: RouteInput) => Promise<void> | void;
-  onRouteClear: () => void;
-  routeResult: Route | null;
+  routes: DisplayedRoute[];
+  onRouteAdd: (input: RouteInput) => Promise<RouteAddResult>;
+  onRouteRemove: (id: string) => void;
   fixes: DisplayedFix[];
   onFixAdd: (input: string) => Promise<string | null>;
   onFixRemove: (id: string) => void;
@@ -53,16 +53,16 @@ export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
           data-route-toggle
           onClick={() => toggle('route')}
           class={buttonClass(props.openMenu === 'route', 'w-24')}
-          title="Flight Plan Route"
+          title="Flight Plan Routes"
         >
-          Route
+          Routes
         </button>
         <RouteDropdown
           isOpen={props.openMenu === 'route'}
           onClose={close}
-          onRouteSubmit={props.onRouteSubmit}
-          onRouteClear={props.onRouteClear}
-          routeResult={props.routeResult}
+          routes={props.routes}
+          onRouteAdd={props.onRouteAdd}
+          onRouteRemove={props.onRouteRemove}
         />
       </div>
       <div class="relative">

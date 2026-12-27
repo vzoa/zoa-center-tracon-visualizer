@@ -19,10 +19,12 @@ export const isUnknownAirport = (pack: AirportProcedurePack): boolean =>
 const RUNWAY_RE = /^RW(\d{1,2})([A-Z]?)$/;
 
 const airportProceduresCache = new Map<string, Promise<AirportProcedurePack>>();
+const proceduresCache = new Map<string, Promise<Procedure[]>>();
 const airportInfoCache = new Map<string, Promise<AirportInfo | null>>();
 
 export const clearProcedureCache = () => {
   airportProceduresCache.clear();
+  proceduresCache.clear();
   airportInfoCache.clear();
 };
 
@@ -39,20 +41,28 @@ const identifierFor = (kind: ProcedureKind, raw: RawProcedureResponse): string |
   return raw.approachIdentifier;
 };
 
-export const fetchProcedures = async (kind: ProcedureKind, airport: string): Promise<Procedure[]> => {
-  if (!isValidNavdataIdentifier(airport)) return [];
-  const response = await fetch(navdataUrl(kind, airport));
-  if (!response.ok) {
-    if (response.status === 404) return [];
-    throw new Error(`Failed to fetch ${kind} procedures for ${airport}`);
-  }
-  const raw: RawProcedureResponse[] = await response.json();
-  return raw.map((r) => ({
-    kind,
-    airport,
-    identifier: identifierFor(kind, r) ?? '',
-    sequences: r.sequences,
-  }));
+export const fetchProcedures = (kind: ProcedureKind, airport: string): Promise<Procedure[]> => {
+  const key = `${kind}:${airport}`;
+  const cached = proceduresCache.get(key);
+  if (cached) return cached;
+  const promise = (async (): Promise<Procedure[]> => {
+    if (!isValidNavdataIdentifier(airport)) return [];
+    const response = await fetch(navdataUrl(kind, airport));
+    if (!response.ok) {
+      if (response.status === 404) return [];
+      throw new Error(`Failed to fetch ${kind} procedures for ${airport}`);
+    }
+    const raw: RawProcedureResponse[] = await response.json();
+    return raw.map((r) => ({
+      kind,
+      airport,
+      identifier: identifierFor(kind, r) ?? '',
+      sequences: r.sequences,
+    }));
+  })();
+  promise.catch(() => proceduresCache.delete(key));
+  proceduresCache.set(key, promise);
+  return promise;
 };
 
 export const fetchAirportInfo = (airport: string): Promise<AirportInfo | null> => {
@@ -177,6 +187,13 @@ export const applyAirportProcedureAnnotations = (pack: AirportProcedurePack): vo
   }
 };
 
+/**
+ * The annotations of a pack depend on its other requests, so they go on copies. Sequences are copied
+ * too, because their overlays are cached per sequence object.
+ */
+const copyProcedures = (procedures: Procedure[]): Procedure[] =>
+  procedures.map((p) => ({ ...p, sequences: p.sequences.map((s) => ({ ...s })) }));
+
 export const loadAirportProcedures = (airport: string): Promise<AirportProcedurePack> => {
   const cached = airportProceduresCache.get(airport);
   if (cached) return cached;
@@ -194,16 +211,17 @@ export const loadAirportProcedures = (airport: string): Promise<AirportProcedure
     if (infoResult.status === 'rejected') failed.push('info');
     const pack: AirportProcedurePack = {
       info: infoResult.status === 'fulfilled' ? infoResult.value : null,
-      sids: sidResult.status === 'fulfilled' ? sidResult.value : [],
-      stars: starResult.status === 'fulfilled' ? starResult.value : [],
-      apps: appResult.status === 'fulfilled' ? appResult.value : [],
+      sids: sidResult.status === 'fulfilled' ? copyProcedures(sidResult.value) : [],
+      stars: starResult.status === 'fulfilled' ? copyProcedures(starResult.value) : [],
+      apps: appResult.status === 'fulfilled' ? copyProcedures(appResult.value) : [],
       failed,
     };
     applyAirportProcedureAnnotations(pack);
     return pack;
   })();
-  // Keep only complete packs, so the next call tries again. A pack without the airport info counts
-  // as incomplete: its magnetic courses would be drawn uncorrected.
+  // Keep only complete packs, so the next call tries again what failed. The requests that succeeded
+  // are cached themselves, so a later pack never has less than an earlier one. A pack without the
+  // airport info counts as incomplete: its magnetic courses would be drawn uncorrected.
   promise.then(
     (pack) => pack.failed.length > 0 && airportProceduresCache.delete(airport),
     () => airportProceduresCache.delete(airport),

@@ -1,5 +1,5 @@
 import { makePersisted } from '@solid-primitives/storage';
-import { Accessor, batch, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
+import { Accessor, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
 import { BEARING_3D_OFFSET, DEFAULT_SETTINGS, PITCH_3D } from '~/lib/defaults';
 import { Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui-core';
 import { MapStyleSelector } from '~/components/MapStyleSelector';
@@ -63,10 +63,11 @@ import {
 } from '~/lib/sectorCombinations';
 import { Combine } from 'lucide-solid';
 import { cn } from '~/lib/utils';
-import { Coord, Route, RouteInput, RouteProcedureEntry } from '~/lib/routeTypes';
-import { buildRoute, failedRoute } from '~/lib/routeBuilder';
+import { Coord, DisplayedRoute, RouteAddResult, RouteInput } from '~/lib/routeTypes';
+import { buildRoute } from '~/lib/routeBuilder';
+import { isDrawable, isSameRoute, nextRouteColor } from '~/lib/displayedRoutes';
 import { procedureKey } from '~/lib/procedureGeojson';
-import { buildProcedureOverlays, buildRouteOverlay, filterProcedureForRoute, Overlay } from '~/lib/overlay';
+import { buildProcedureOverlays, buildRouteOverlay, Overlay, routeProcedures, uniqueOverlays } from '~/lib/overlay';
 import { DisplayedFix, FixCandidate } from '~/lib/fixesTypes';
 import { fixFeatureKey, fixKey, FixFeature } from '~/lib/mapGeometry';
 import { latLonTokenToFix, parseFixRadialDistance, resolveFixAllCandidates } from '~/lib/routeResolver';
@@ -254,10 +255,9 @@ const App: Component = () => {
   });
 
   const [displayedProcedures, setDisplayedProcedures] = createSignal<Procedure[]>([]);
-  const [routeProcedures, setRouteProcedures] = createSignal<RouteProcedureEntry[]>([]);
   const [openMenu, setOpenMenu] = createSignal<OpenMenu>(null);
   const [displayedFixes, setDisplayedFixes] = createSignal<DisplayedFix[]>([]);
-  const [displayedRoute, setDisplayedRoute] = createSignal<Route | null>(null);
+  const [displayedRoutes, setDisplayedRoutes] = createSignal<DisplayedRoute[]>([]);
   const [is3D, setIs3D] = createSignal(false);
   // Low/High show the checked low or high center sectors, labelled; TRACON the checked TRACON
   // sectors. Session-only, like 3D.
@@ -407,22 +407,25 @@ const App: Component = () => {
   });
 
   // Stack order (Mapbox adds in mount order; later paints on top):
-  //   1. Route line overlay (bottom).
-  //   2. Route-pushed SID/STAR overlays, sequence-filtered to the transition.
+  //   1. Route line overlays (bottom), the last built on top. In list order, a
+  //      retried route would move down when a style switch mounts them again.
+  //   2. SID/STAR overlays of the routes, sequence-filtered to the transition.
   //      Skipped when the user has the same procedure toggled in the sidebar
-  //      (full version wins; avoids duplicate Mapbox source ids).
+  //      (full version wins; avoids duplicate Mapbox source ids). Routes can
+  //      share a SID or STAR, so each sequence is kept once.
   //   3. User-toggled procedures, full (top).
   const overlays = createMemo<Overlay[]>(() => {
     const userProcs = displayedProcedures();
     const userKeys = new Set(userProcs.map(procedureKey));
     const userOverlays = userProcs.flatMap(buildProcedureOverlays);
-    const routeProcOverlays = routeProcedures()
-      .map((entry) => filterProcedureForRoute(entry.procedure, entry.transition))
-      .filter((p) => !userKeys.has(procedureKey(p)))
-      .flatMap(buildProcedureOverlays);
-    const route = displayedRoute();
-    const routeOverlays = route ? [buildRouteOverlay(route)] : [];
-    return [...routeOverlays, ...routeProcOverlays, ...userOverlays];
+    const routes = [...displayedRoutes()].sort((a, b) => a.buildNumber - b.buildNumber);
+    const routeProcOverlays = uniqueOverlays(
+      routes
+        .flatMap((entry) => routeProcedures(entry.route))
+        .filter((p) => !userKeys.has(procedureKey(p)))
+        .flatMap(buildProcedureOverlays),
+    );
+    return [...routes.map(buildRouteOverlay), ...routeProcOverlays, ...userOverlays];
   });
 
   const handleProcedureToggle = (procedure: Procedure, isDisplayed: boolean) => {
@@ -436,36 +439,40 @@ const App: Component = () => {
     });
   };
 
-  const showRoute = (route: Route | null, procedures: RouteProcedureEntry[]) =>
-    batch(() => {
-      setDisplayedRoute(route);
-      setRouteProcedures(procedures);
-    });
+  let routeBuildCounter = 0;
 
-  // Epoch counter discards stale results when the user submits a new route
-  // before the previous one finished resolving.
-  let routeSubmitEpoch = 0;
-  const handleRouteSubmit = async (input: RouteInput) => {
-    const myEpoch = ++routeSubmitEpoch;
-    runIfDev(() => console.log('[route] submit', input));
-    try {
-      const route = await buildRoute(input);
-      if (myEpoch !== routeSubmitEpoch) return;
-      runIfDev(() => console.log('[route] resolved', route));
-
-      const entries: RouteProcedureEntry[] = [];
-      if (route.sidProcedure) entries.push({ procedure: route.sidProcedure, transition: route.sidTransition });
-      if (route.starProcedure) entries.push({ procedure: route.starProcedure, transition: route.starTransition });
-
-      showRoute(route, entries);
-    } catch (err) {
-      if (myEpoch !== routeSubmitEpoch) return;
-      console.error('[route] build failed', err);
-      showRoute(failedRoute(input), []);
+  const handleRouteAdd = async (input: RouteInput): Promise<RouteAddResult> => {
+    // A route with problems can be added again, because loading the nav data may have failed.
+    const retried = displayedRoutes().find((entry) => isSameRoute(entry.route, input));
+    if (retried && retried.route.errors.length === 0) {
+      return {
+        added: false,
+        errors: [{ token: `${input.departure} to ${input.destination}`, reason: 'Already added' }],
+      };
     }
+    runIfDev(() => console.log('[route] add', input));
+    const route = await buildRoute(input);
+    runIfDev(() => console.log('[route] resolved', route));
+    // The user removed it in the meantime.
+    if (retried && !displayedRoutes().includes(retried)) return { added: false, errors: [] };
+    if (!isDrawable(route)) return { added: false, errors: route.errors };
+
+    const buildNumber = ++routeBuildCounter;
+    const added: DisplayedRoute = {
+      id: `route-${buildNumber}`,
+      buildNumber,
+      color: retried?.color ?? nextRouteColor(displayedRoutes()),
+      route,
+    };
+    setDisplayedRoutes((prev) =>
+      retried ? prev.map((entry) => (entry === retried ? added : entry)) : [...prev, added],
+    );
+    return { added: true, errors: route.errors };
   };
 
-  const handleRouteClear = () => showRoute(null, []);
+  const handleRouteRemove = (id: string) => {
+    setDisplayedRoutes((prev) => prev.filter((entry) => entry.id !== id));
+  };
 
   const mapCenter = (): Coord => {
     const c = viewport().center as unknown;
@@ -950,9 +957,9 @@ const App: Component = () => {
             openMenu={openMenu()}
             setOpenMenu={setOpenMenu}
             onProcedureToggle={handleProcedureToggle}
-            onRouteSubmit={handleRouteSubmit}
-            onRouteClear={handleRouteClear}
-            routeResult={displayedRoute()}
+            routes={displayedRoutes()}
+            onRouteAdd={handleRouteAdd}
+            onRouteRemove={handleRouteRemove}
             fixes={displayedFixes()}
             onFixAdd={handleFixAdd}
             onFixRemove={handleFixRemove}

@@ -9,6 +9,7 @@ import {
 } from '~/lib/types';
 import { createStore, produce } from 'solid-js/store';
 import { isUnknownAirport, loadAirportProcedures } from '~/lib/procedureApi';
+import { isRunwayTransition } from '~/lib/routeFilter';
 
 interface AirportProceduresProps {
   onProcedureToggle: (procedure: Procedure, isDisplayed: boolean) => void;
@@ -67,6 +68,8 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
             id: airport,
             isExpanded: true,
             variationFailed: failed.includes('info'),
+            runwaysFailed:
+              failed.includes('app') && sids.some((p) => p.sequences.some((s) => isRunwayTransition(s.transition))),
             subsections: {
               sids: buildSubsection(sids, failed.includes('sid')),
               stars: buildSubsection(stars, failed.includes('star')),
@@ -141,8 +144,9 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
         <div class="flex space-x-2">
           <input
             type="text"
-            class="bg-slate-700 text-white p-2 rounded w-full font-mono uppercase"
+            class="bg-slate-700 text-white p-2 rounded w-full font-mono uppercase read-only:opacity-60"
             value={airportInput()}
+            readOnly={isLoading()}
             onInput={(e) => setAirportInput(e.currentTarget.value)}
             placeholder="KSFO"
             maxLength={4}
@@ -201,6 +205,12 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                     <p class="text-red-400 text-xs">
                       Could not load the magnetic variation, so headings and curved legs are drawn in the wrong
                       direction. Remove the airport and add it again to retry.
+                    </p>
+                  </Show>
+                  <Show when={section.runwaysFailed}>
+                    <p class="text-red-400 text-xs">
+                      Could not load the runway positions, so SIDs are drawn without their legs from the runway.
+                      Remove the airport and add it again to retry.
                     </p>
                   </Show>
                   <For each={SUBSECTION_ORDER}>

@@ -4,10 +4,10 @@ import {
   FixFeature,
   LineSegment,
 } from '~/lib/mapGeometry';
-import { Procedure } from '~/lib/types';
+import { Procedure, Sequence } from '~/lib/types';
 import { buildSequenceGeometry, sequenceLayerId } from '~/lib/procedureGeojson';
 import { isRouteRelevantSequence } from '~/lib/routeFilter';
-import { Route } from '~/lib/routeTypes';
+import { DisplayedRoute, Route } from '~/lib/routeTypes';
 import { buildRouteGeometry } from '~/lib/routeGeojson';
 
 export type OverlayKind = 'sid' | 'star' | 'app' | 'route';
@@ -17,79 +17,75 @@ export interface Overlay {
   // rendered overlays.
   id: string;
   kind: OverlayKind;
+  /** Line color, when it isn't the color of the kind. */
+  color?: string;
   lineSegments: LineSegment[];
   arrowFeatures: ArrowFeature[];
   fixFeatures: FixFeature[];
 }
 
-// Stable identities across signal ticks: without this, every overlays-memo
-// re-run would mint fresh objects and force Mapbox to tear down/remount every
-// source/layer, even when the underlying procedure data hasn't changed.
-const procedureOverlaysCache = new WeakMap<Procedure, Overlay[]>();
+// One Overlay per sequence, kept: with new objects on every run of the overlays memo, Mapbox would
+// remove and add every source and layer. Routes that file the same SID or STAR with different
+// transitions get the same overlays for the sequences they share.
+const sequenceOverlayCache = new WeakMap<Sequence, Overlay>();
 
-export const buildProcedureOverlays = (procedure: Procedure): Overlay[] => {
-  const cached = procedureOverlaysCache.get(procedure);
+const buildSequenceOverlay = (procedure: Procedure, sequence: Sequence): Overlay => {
+  const cached = sequenceOverlayCache.get(sequence);
   if (cached) return cached;
-  const correction = procedure.magneticCorrection ?? 0;
-  const overlays = procedure.sequences.map((sequence) => {
-    const geom = buildSequenceGeometry(sequence, procedure.kind, correction);
-    return {
-      id: sequenceLayerId(procedure, sequence),
-      kind: procedure.kind,
-      lineSegments: geom.lineSegments,
-      arrowFeatures: geom.arrowFeatures,
-      fixFeatures: geom.fixFeatures,
-    };
-  });
-  procedureOverlaysCache.set(procedure, overlays);
-  return overlays;
-};
-
-// Stable Procedure ref per (originalProcedure, transition) so route resubmits
-// hit procedureOverlaysCache. Without this, the spread literal in
-// filterProcedureForRoute mints a fresh Procedure each call and the outer
-// cache (keyed by reference) misses every tick.
-const filteredByTransition = new WeakMap<Procedure, Map<string, Procedure>>();
-
-export const filterProcedureForRoute = (
-  procedure: Procedure,
-  transition: string | null,
-): Procedure => {
-  const key = transition ?? '';
-  let inner = filteredByTransition.get(procedure);
-  if (!inner) {
-    inner = new Map();
-    filteredByTransition.set(procedure, inner);
-  } else {
-    const cached = inner.get(key);
-    if (cached) return cached;
-  }
-  const filtered: Procedure = {
-    ...procedure,
-    sequences: procedure.sequences.filter((s) =>
-      isRouteRelevantSequence(s, procedure.identifier, transition),
-    ),
-  };
-  inner.set(key, filtered);
-  return filtered;
-};
-
-const routeOverlayCache = new WeakMap<Route, Overlay>();
-
-export const buildRouteOverlay = (route: Route): Overlay => {
-  const cached = routeOverlayCache.get(route);
-  if (cached) return cached;
-  const geom = buildRouteGeometry(route);
+  const geom = buildSequenceGeometry(sequence, procedure.kind, procedure.magneticCorrection ?? 0);
   const overlay: Overlay = {
-    id: 'route',
+    id: sequenceLayerId(procedure, sequence),
+    kind: procedure.kind,
+    lineSegments: geom.lineSegments,
+    arrowFeatures: geom.arrowFeatures,
+    fixFeatures: geom.fixFeatures,
+  };
+  sequenceOverlayCache.set(sequence, overlay);
+  return overlay;
+};
+
+export const buildProcedureOverlays = (procedure: Procedure): Overlay[] =>
+  procedure.sequences.map((sequence) => buildSequenceOverlay(procedure, sequence));
+
+const filterProcedureForRoute = (procedure: Procedure, transition: string | null): Procedure => ({
+  ...procedure,
+  sequences: procedure.sequences.filter((s) => isRouteRelevantSequence(s, procedure.identifier, transition)),
+});
+
+/** The SID and STAR of a route, with only the sequences that the route can use. */
+export const routeProcedures = (route: Route): Procedure[] => {
+  const procedures: Procedure[] = [];
+  if (route.sidProcedure) procedures.push(filterProcedureForRoute(route.sidProcedure, route.sidTransition));
+  if (route.starProcedure) procedures.push(filterProcedureForRoute(route.starProcedure, route.starTransition));
+  return procedures;
+};
+
+const routeOverlayCache = new WeakMap<DisplayedRoute, Overlay>();
+
+export const buildRouteOverlay = (entry: DisplayedRoute): Overlay => {
+  const cached = routeOverlayCache.get(entry);
+  if (cached) return cached;
+  const geom = buildRouteGeometry(entry.route);
+  const overlay: Overlay = {
+    id: entry.id,
     kind: 'route',
+    color: entry.color,
     lineSegments: geom.lineSegments,
     arrowFeatures: [],
     fixFeatures: geom.fixFeatures,
   };
-  routeOverlayCache.set(route, overlay);
+  routeOverlayCache.set(entry, overlay);
   return overlay;
 };
+
+/**
+ * Keeps one overlay per id, because Mapbox rejects a second source with the same id. The last one
+ * wins, so pass the overlays of the newest build last: it has the most nav data, because every build
+ * loads what failed before and keeps what has loaded.
+ */
+export const uniqueOverlays = (overlays: Overlay[]): Overlay[] => [
+  ...new Map(overlays.map((o) => [o.id, o])).values(),
+];
 
 const pickBetterFix = (a: FixFeature, b: FixFeature): FixFeature =>
   b.properties.text.length > a.properties.text.length ? b : a;
