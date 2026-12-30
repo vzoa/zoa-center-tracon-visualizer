@@ -241,19 +241,19 @@ export function buildCenterMap(
 ): CenterMap {
   if (polygons.length === 0) return { shown: [], hidden: [], labels: [] };
   const { pieces, k } = cutIntoPieces(polygons);
-  const located = pieces
-    .filter((p) => labelCoords(p.geom, k, CENTER_LABEL_OPTIONS).length > 0)
-    .map((p) => ({ ...p, bands: ownerBands(p.members, owners) }));
+  const located = pieces.map((p) => ({ ...p, bands: ownerBands(p.members, owners) }));
 
+  // Slivers don't count here: a polygon isn't on the map because of a border that doesn't quite line up.
   const inView = new Set(
-    located.flatMap((p) =>
-      p.bands.filter((band) => isBandInView(view, band)).flatMap((band) => band.parts.map(shelfKey)),
-    ),
+    located
+      .filter((p) => labelCoords(p.geom, k, CENTER_LABEL_OPTIONS).length > 0)
+      .flatMap((p) => p.bands.filter((band) => isBandInView(view, band)).flatMap((band) => band.parts.map(shelfKey))),
   );
   const isShown = (p: SectorPolygon) => isBandInView(view, p) && inView.has(shelfKey(p));
 
   // A hidden polygon also cuts the shown ones. Where that changes neither the shown polygons nor
-  // the text, the pieces go back together, so that they get one label.
+  // the text, the pieces go back together, so that they get one label. That includes slivers, which
+  // can lie between two pieces.
   const areas = new Map<string, { geoms: MultiPolygon[]; blocks: AltitudeLabelBlock[] }>();
   for (const { geom, members, bands } of located) {
     const blocks = toBlocks(bands.filter((band) => band.parts.some(isShown)));
