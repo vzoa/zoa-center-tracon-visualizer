@@ -55,6 +55,7 @@ import { ShareButton } from '~/components/ShareButton';
 import { SectorCombinePanel } from '~/components/SectorCombinePanel';
 import { AltitudeViewLabels } from '~/components/AltitudeViewLabels';
 import { AltitudeView, LabelledView } from '~/lib/altitudeView';
+import { createCenterMap } from '~/lib/sectorShapes';
 import {
   buildOwnerMap,
   CENTER_SECTOR_NAMES,
@@ -259,9 +260,11 @@ const App: Component = () => {
   const [displayedFixes, setDisplayedFixes] = createSignal<DisplayedFix[]>([]);
   const [displayedRoutes, setDisplayedRoutes] = createSignal<DisplayedRoute[]>([]);
   const [is3D, setIs3D] = createSignal(false);
-  // Low/High show the checked low or high center sectors, labelled; TRACON the checked TRACON
+  // Low/High show the checked center sectors on that map, labelled; TRACON the checked TRACON
   // sectors. Session-only, like 3D.
   const [altitudeView, setAltitudeView] = createSignal<AltitudeView>(embedView ?? 'all');
+
+  const centerMap = createCenterMap(altitudeView, allStore, centerOwners);
 
   const selectTab = (tab: SidebarTab) => {
     if (tab === activeTab()) return;
@@ -939,8 +942,16 @@ const App: Component = () => {
                   variant="sidebar"
                   options={[
                     { value: 'all', label: 'All', description: 'all sectors' },
-                    { value: 'low', label: 'Low', description: 'low map: checked low sectors, labelled' },
-                    { value: 'high', label: 'High', description: 'high map: checked high sectors, labelled' },
+                    {
+                      value: 'low',
+                      label: 'Low',
+                      description: 'low map: checked sectors starting below FL180, labelled',
+                    },
+                    {
+                      value: 'high',
+                      label: 'High',
+                      description: 'high map: checked sectors to UNL or starting at FL180 or above, labelled',
+                    },
                   ]}
                   value={altitudeView()}
                   onChange={changeAltitudeView}
@@ -1069,6 +1080,7 @@ const App: Component = () => {
                 type="center"
                 is3D={is3D}
                 altitudeView={altitudeView}
+                centerMap={centerMap}
                 owners={centerOwners}
               />
               {/* Polygon layers mounted later (new TRACON config, 2D ↔ 3D) insert below this. */}
@@ -1077,7 +1089,7 @@ const App: Component = () => {
               <AltitudeViewLabels
                 view={altitudeView}
                 store={allStore}
-                centerOwners={centerOwners}
+                centerMap={centerMap}
                 traconOwners={traconOwners}
                 isDark={mapStyle().label === 'World Dark'}
                 fitWithBearing={embedView ? northBearing() : undefined}

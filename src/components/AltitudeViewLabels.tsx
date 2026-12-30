@@ -1,15 +1,4 @@
-import {
-  Accessor,
-  Component,
-  createEffect,
-  createMemo,
-  createResource,
-  createSignal,
-  on,
-  onCleanup,
-  Show,
-  untrack,
-} from 'solid-js';
+import { Accessor, Component, createMemo, Show, untrack } from 'solid-js';
 import { Layer, Source } from 'solid-map-gl';
 import type { FeatureCollection, Point } from 'geojson';
 import { AppDisplayState, TraconSectorDisplayState } from '~/lib/types';
@@ -18,21 +7,22 @@ import {
   altitudeLabelFeatures,
   AltitudeView,
   buildAltitudeLabels,
-  CENTER_LABEL_OPTIONS,
+  CenterMap,
   isCenterView,
-  isSectorInView,
   SectorPolygon,
   TRACON_LABEL_OPTIONS,
 } from '~/lib/altitudeView';
-import { loadCenterPolygons, loadTraconPolygons } from '~/lib/sectorPolygons';
+import { loadTraconPolygons } from '~/lib/sectorPolygons';
+import { createShapes, samePolygons } from '~/lib/sectorShapes';
 import { FitToPolygons } from '~/components/FitToPolygons';
 import { SourceData } from '~/components/SourceData';
 
 interface AltitudeViewLabelsProps {
   view: Accessor<AltitudeView>;
   store: AppDisplayState;
-  // Combined sectors of each facility (parents included) mapped to their parent.
-  centerOwners: Accessor<ReadonlyMap<string, string>>;
+  /** The Low or High map (see `createCenterMap`). */
+  centerMap: Accessor<CenterMap | undefined>;
+  // Combined TRACON sectors (parents included) mapped to their parent.
   traconOwners: Accessor<ReadonlyMap<string, string>>;
   /** Dark base map: labels get a black outline instead of a white one. */
   isDark: boolean;
@@ -49,39 +39,6 @@ const LAYER_ID = 'altitude-view-labels';
 const CENTER_TEXT_SIZE = ['interpolate', ['linear'], ['zoom'], 5, 12, 7, 15, 9, 18];
 const TRACON_TEXT_SIZE = ['interpolate', ['linear'], ['zoom'], 8, 10, 10, 13, 12, 16];
 
-const samePolygons = (a: SectorPolygon[], b: SectorPolygon[]) => a.length === b.length && a.every((p, i) => p === b[i]);
-
-/** Wait after the n-th failed fetch of the shapes: 2 s, 4 s, 8 s, … up to a minute. */
-const retryDelayMs = (attempt: number) => Math.min(1000 * 2 ** attempt, 60_000);
-
-/**
- * A facility's sector shapes, fetched the first time `wanted` turns true. A failed fetch is tried
- * again after a while as long as they are wanted (an embedded map never switches views), and the
- * next time `wanted` turns true. Undefined until loaded.
- */
-function createShapes<T>(wanted: Accessor<boolean>, load: () => Promise<T[]>): Accessor<T[] | undefined> {
-  const [attempt, setAttempt] = createSignal(0);
-  const [shapes] = createResource(
-    () => attempt() || false,
-    () =>
-      load().catch((err) => {
-        console.error('[altitude view] could not load sector shapes', err);
-        throw err;
-      }),
-  );
-  createEffect(
-    on(wanted, (isWanted) => {
-      if (isWanted && (shapes.state === 'unresolved' || shapes.state === 'errored')) setAttempt((n) => n + 1);
-    }),
-  );
-  createEffect(() => {
-    if (!wanted() || shapes.state !== 'errored') return;
-    const timer = setTimeout(() => setAttempt((n) => n + 1), retryDelayMs(untrack(attempt)));
-    onCleanup(() => clearTimeout(timer));
-  });
-  return () => (shapes.state === 'ready' ? shapes() : undefined);
-}
-
 /**
  * Labels of the labelled views (center Low/High, TRACON): owner, top and bottom of each
  * polygon of the displayed sectors on that map, in the owner's color. Must be rendered inside
@@ -89,7 +46,6 @@ function createShapes<T>(wanted: Accessor<boolean>, load: () => Promise<T[]>): A
  */
 export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) => {
   const isTracon = () => props.view() === 'tracon';
-  const centerShapes = createShapes(() => isCenterView(props.view()), loadCenterPolygons);
   const traconShapes = createShapes(isTracon, loadTraconPolygons);
 
   const centerSectors = createMemo(
@@ -108,12 +64,7 @@ export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) =>
   const visiblePolygons = createMemo<SectorPolygon[]>(
     () => {
       const view = props.view();
-      if (isCenterView(view)) {
-        const owners = props.centerOwners();
-        return (centerShapes() ?? []).filter(
-          (p) => centerSectors().get(owners.get(p.sector) ?? p.sector)?.isDisplayed && isSectorInView(view, p.sector),
-        );
-      }
+      if (isCenterView(view)) return props.centerMap()?.shown ?? [];
       if (view === 'tracon') {
         const owners = props.traconOwners();
         const configs = traconConfigs();
@@ -135,7 +86,7 @@ export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) =>
   const labels = createMemo(() =>
     isTracon()
       ? buildAltitudeLabels(visiblePolygons(), props.traconOwners(), TRACON_LABEL_OPTIONS)
-      : buildAltitudeLabels(visiblePolygons(), props.centerOwners(), CENTER_LABEL_OPTIONS),
+      : (props.centerMap()?.labels ?? []),
   );
 
   const data = createMemo<FeatureCollection<Point, AltitudeLabelProperties>>(() => {
