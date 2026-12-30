@@ -59,7 +59,10 @@ export interface AppDisplayState {
 ///////////////////////////////////////////////////
 // Center interfaces
 ///////////////////////////////////////////////////
-/** Which Low/High map a center sector belongs to (facility designation, not derived from altitudes). */
+/**
+ * Which Low/High map a center sector belongs to, as designated by the facility. Not used at the
+ * moment: the maps go by altitude (`isBandInView` in `lib/altitudeView.ts`). Kept in case that changes.
+ */
 export type CenterStratum = 'low' | 'high' | 'both';
 
 export interface CenterSectorDefinition {
