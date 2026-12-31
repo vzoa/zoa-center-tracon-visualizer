@@ -8,7 +8,7 @@ import { Overlay, pickBetterFix } from '~/lib/overlay';
 
 const MARKER_RADIUS_NM = 0.25;
 const MARKER_SIDES = 16;
-/** Markers reach this far above and below their altitude, but not below the ground. */
+/** Markers reach this far above and below their altitude. */
 const MARKER_HALF_HEIGHT_FT = 250;
 
 const collection = <G extends LineString | Point | Polygon>(features: Feature<G>[]): FeatureCollection<G> => ({
@@ -85,7 +85,7 @@ export const elevatedMarkers = (fixes: ElevatedFix[]): FeatureCollection<Polygon
       type: 'Feature' as const,
       geometry: { type: 'Polygon' as const, coordinates: [circleAround(feature.geometry.coordinates)] },
       properties: {
-        base: feetToMapMeters(Math.max(0, feet - MARKER_HALF_HEIGHT_FT)),
+        base: feetToMapMeters(feet - MARKER_HALF_HEIGHT_FT),
         top: feetToMapMeters(feet + MARKER_HALF_HEIGHT_FT),
       },
     })),

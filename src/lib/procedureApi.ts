@@ -82,6 +82,7 @@ export const fetchAirportInfo = (airport: string): Promise<AirportInfo | null> =
       courseType: typeof raw.courseType === 'string' ? raw.courseType : null,
       latitude: typeof raw.latitude === 'number' ? raw.latitude : null,
       longitude: typeof raw.longitude === 'number' ? raw.longitude : null,
+      elevation: typeof raw.elevation === 'number' ? raw.elevation : null,
     };
   })();
   promise.catch(() => airportInfoCache.delete(airport));
@@ -182,8 +183,9 @@ export const applyAirportProcedureAnnotations = (pack: AirportProcedurePack): vo
   annotateSidRunwayOrigins(pack.sids, runwayCoordsFromApproaches(pack.apps));
   const magneticCorrection =
     info && info.courseType === 'Magnetic' && info.variation !== null ? info.variation : undefined;
-  if (magneticCorrection !== undefined) {
-    for (const p of [...pack.sids, ...pack.stars, ...pack.apps]) p.magneticCorrection = magneticCorrection;
+  for (const p of [...pack.sids, ...pack.stars, ...pack.apps]) {
+    p.magneticCorrection = magneticCorrection;
+    p.elevation = info?.elevation ?? undefined;
   }
 };
 

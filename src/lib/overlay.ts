@@ -3,6 +3,7 @@ import {
   fixFeatureKey,
   FixFeature,
   LineSegment,
+  LineVertex,
 } from '~/lib/mapGeometry';
 import { Procedure, Sequence } from '~/lib/types';
 import { buildSequenceGeometry, sequenceLayerId } from '~/lib/procedureGeojson';
@@ -33,6 +34,8 @@ export interface Overlay {
   lineSegments: LineSegment[];
   arrowFeatures: ArrowFeature[];
   fixFeatures: FixFeature[];
+  /** For each fix, its point on the line. The only fix of a sequence has no line. */
+  fixVertices: LineVertex[];
 }
 
 // One Overlay per sequence, kept: with new objects on every run of the overlays memo, Mapbox would
@@ -43,13 +46,15 @@ const sequenceOverlayCache = new WeakMap<Sequence, Overlay>();
 const buildSequenceOverlay = (procedure: Procedure, sequence: Sequence): Overlay => {
   const cached = sequenceOverlayCache.get(sequence);
   if (cached) return cached;
-  const geom = buildSequenceGeometry(sequence, procedure.kind, procedure.magneticCorrection ?? 0);
+  const { kind, magneticCorrection = 0, elevation = 0 } = procedure;
+  const geom = buildSequenceGeometry(sequence, kind, magneticCorrection, elevation);
   const overlay: Overlay = {
     id: sequenceLayerId(procedure, sequence),
-    kind: procedure.kind,
+    kind,
     lineSegments: geom.lineSegments,
     arrowFeatures: geom.arrowFeatures,
     fixFeatures: geom.fixFeatures,
+    fixVertices: geom.fixVertices,
   };
   sequenceOverlayCache.set(sequence, overlay);
   return overlay;
@@ -84,6 +89,7 @@ export const buildRouteOverlay = (entry: DisplayedRoute): Overlay => {
     lineSegments: geom.lineSegments,
     arrowFeatures: [],
     fixFeatures: geom.fixFeatures,
+    fixVertices: geom.fixVertices,
   };
   routeOverlayCache.set(entry, overlay);
   return overlay;

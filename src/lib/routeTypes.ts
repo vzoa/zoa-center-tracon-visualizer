@@ -10,6 +10,8 @@ export interface RouteFix {
   lat: number;
   lon: number;
   label?: string;
+  /** Feet. Only set for an airport. */
+  elevation?: number;
 }
 
 export type RouteSegment =

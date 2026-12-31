@@ -265,6 +265,8 @@ export interface AirportInfo {
   courseType: string | null;
   latitude: number | null;
   longitude: number | null;
+  /** Feet. */
+  elevation: number | null;
 }
 
 export interface Procedure {
@@ -275,6 +277,8 @@ export interface Procedure {
   // Degrees to add to a magnetic bearing to get a true bearing.
   // Undefined when airport metadata is unavailable or courseType != "Magnetic".
   magneticCorrection?: number;
+  /** Elevation of the airport in feet. Undefined when airport metadata is unavailable. */
+  elevation?: number;
 }
 
 export interface Sequence {
@@ -313,8 +317,8 @@ export interface ProcedureSubsection {
 export interface AirportSection {
   id: string;
   isExpanded: boolean;
-  /** Magnetic courses are then drawn as if they were true. */
-  variationFailed: boolean;
+  /** Magnetic courses are then drawn as if they were true, and SIDs start at 0 ft in 3D. */
+  infoFailed: boolean;
   /** SIDs are then drawn without the legs from the runway: its position comes from the approaches. */
   runwaysFailed: boolean;
   subsections: {

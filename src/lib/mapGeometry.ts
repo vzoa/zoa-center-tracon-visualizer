@@ -298,10 +298,10 @@ export interface AltitudeLimits {
 export interface LineVertex {
   coord: [number, number];
   /**
-   * What is known about the altitude here, for 3D: the limits published at a fix, or `ground` on a
-   * runway and at an airport. Not set between fixes (great circles, arcs, arrow tips).
+   * What is known about the altitude here, for 3D: the limits published at a fix, or the elevation on
+   * a runway and at an airport. Not set between fixes (great circles, arcs, arrow tips).
    */
-  altitude?: AltitudeLimits | 'ground';
+  altitude?: AltitudeLimits;
 }
 
 export interface LineSegment {
@@ -318,6 +318,8 @@ export interface LineFeature {
 export interface SequenceGeometry {
   lineSegments: LineSegment[];
   fixFeatures: FixFeature[];
+  /** For each fix, its point on the line. The only fix of a sequence has no line. */
+  fixVertices: LineVertex[];
   arrowFeatures: ArrowFeature[];
 }
 

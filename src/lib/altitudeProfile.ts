@@ -1,9 +1,9 @@
 import { distanceBetween, LineVertex } from '~/lib/mapGeometry';
-import { buildProcedureOverlays, buildRouteOverlay, Overlay, routeProcedures } from '~/lib/overlay';
+import { buildProcedureOverlays, buildRouteOverlay, Overlay, OverlayKind, routeProcedures } from '~/lib/overlay';
 import { procedureKey } from '~/lib/procedureGeojson';
 import { isRunwayTransition, isTrunkTransition } from '~/lib/routeFilter';
 import { DisplayedRoute } from '~/lib/routeTypes';
-import { Procedure, ProcedureKind, Sequence } from '~/lib/types';
+import { Procedure, Sequence } from '~/lib/types';
 
 /**
  * Altitudes for the 3D map. Kept apart from the overlays, because they depend on the cruise altitude:
@@ -20,15 +20,13 @@ export interface OverlayAltitudes {
 
 /** 3,000 ft per minute at 360 knots. */
 const CLIMB_FT_PER_NM = 500;
-const GROUND_FT = 0;
 
 /** Identifies a place on a line. Longitudes can be past 180° (see `continuousLon`). */
 const positionKey = ([lon, lat]: [number, number]): string =>
   `${(((((lon + 180) % 360) + 360) % 360) - 180).toFixed(3)},${lat.toFixed(3)}`;
 
 const knownAltitude = ({ altitude }: LineVertex): number | null => {
-  if (altitude === undefined) return null;
-  if (altitude === 'ground') return GROUND_FT;
+  if (!altitude) return null;
   const { min, max } = altitude;
   return min !== null && max !== null ? (min + max) / 2 : (min ?? max);
 };
@@ -61,32 +59,45 @@ const fillAltitudes = (vertices: LineVertex[], known: (number | null)[], ends: E
   });
 };
 
-const verticesOf = (overlay: Overlay): LineVertex[] => overlay.lineSegments.flatMap((s) => s.vertices);
+/** The points of the lines, or the only fix of a sequence without a line. */
+const verticesOf = ({ lineSegments, fixVertices }: Overlay): LineVertex[] =>
+  lineSegments.length > 0 ? lineSegments.flatMap((s) => s.vertices) : fixVertices;
 
-/** Altitude per position. The first one counts when a line passes a position twice. */
-const altitudesByPosition = (vertices: LineVertex[], feet: number[]): Map<string, number> => {
+/**
+ * The altitude per position where other lines can join. When a line passes a position twice, a SID
+ * is joined at the last pass (RICHY7 at KTVL: 8,300 ft, then 13,000 ft), a STAR or approach at the first.
+ */
+const altitudesByPosition = (
+  kind: OverlayKind,
+  vertices: LineVertex[],
+  feet: (number | null)[],
+): Map<string, number> => {
   const byPosition = new Map<string, number>();
   vertices.forEach(({ coord }, i) => {
     const key = positionKey(coord);
-    if (!byPosition.has(key)) byPosition.set(key, feet[i]);
+    const value = feet[i];
+    if (value !== null && (kind === 'sid' || !byPosition.has(key))) byPosition.set(key, value);
   });
   return byPosition;
 };
 
+/** `feet`: one altitude for each of `verticesOf(overlay)`. */
 const toOverlayAltitudes = (overlay: Overlay, feet: number[], start: number): OverlayAltitudes => {
-  const byPosition = altitudesByPosition(verticesOf(overlay), feet);
+  const vertices = verticesOf(overlay);
+  const byVertex = new Map(vertices.map((vertex, i) => [vertex, feet[i]]));
+  const byPosition = altitudesByPosition(overlay.kind, vertices, feet);
   let offset = 0;
   return {
-    lines: overlay.lineSegments.map(({ vertices }) => feet.slice(offset, (offset += vertices.length))),
+    lines: overlay.lineSegments.map((s) => feet.slice(offset, (offset += s.vertices.length))),
     // The middle one of the three points of an arrow is its tip, where the line ends.
     arrows: overlay.arrowFeatures.map((f) => byPosition.get(positionKey(f.geometry.coordinates[1])) ?? start),
-    fixes: overlay.fixFeatures.map((f) => byPosition.get(positionKey(f.geometry.coordinates)) ?? start),
+    fixes: overlay.fixVertices.map((vertex) => byVertex.get(vertex) ?? start),
   };
 };
 
-const procedureEnds = (kind: ProcedureKind, cruise: number): Ends => {
-  if (kind === 'sid') return { start: GROUND_FT, climbTo: cruise };
-  return { start: kind === 'star' ? cruise : GROUND_FT };
+const procedureEnds = ({ kind, elevation = 0 }: Procedure, cruise: number): Ends => {
+  if (kind === 'sid') return { start: elevation, climbTo: cruise };
+  return { start: kind === 'star' ? cruise : elevation };
 };
 
 /** Sequences with a lower number decide the altitude where they meet the others. */
@@ -97,14 +108,15 @@ const sequenceRank = ({ kind, identifier }: Procedure, { transition }: Sequence)
 };
 
 /**
- * The altitudes of all sequences of a procedure, with a cruise altitude for each sequence. Where sequences meet, they get the same altitude:
- * the published one, or else the lowest that the sequences of the first rank reach there.
+ * The altitudes of all sequences of a procedure, with a cruise altitude for each sequence. Where
+ * sequences meet, they get the same altitude: the published one, or else the lowest that the
+ * sequences of the first rank reach there.
  */
 const procedureAltitudes = (procedure: Procedure, cruises: number[]): Map<Overlay, OverlayAltitudes> => {
   const parts = buildProcedureOverlays(procedure)
     .map((overlay, i) => {
       const vertices = verticesOf(overlay);
-      const ends = procedureEnds(procedure.kind, cruises[i]);
+      const ends = procedureEnds(procedure, cruises[i]);
       return { overlay, vertices, ends, rank: sequenceRank(procedure, procedure.sequences[i]) };
     })
     .sort((a, b) => a.rank - b.rank);
@@ -118,11 +130,9 @@ const procedureAltitudes = (procedure: Procedure, cruises: number[]): Map<Overla
 
   const shared = new Map<string, number>();
   for (const { vertices } of parts) {
-    for (const vertex of vertices) {
-      const key = positionKey(vertex.coord);
-      const feet = knownAltitude(vertex);
-      if (feet !== null && isShared(key) && !shared.has(key)) shared.set(key, feet);
-    }
+    altitudesByPosition(procedure.kind, vertices, vertices.map(knownAltitude)).forEach((feet, key) => {
+      if (isShared(key) && !shared.has(key)) shared.set(key, feet);
+    });
   }
 
   const solve = ({ vertices, ends }: (typeof parts)[number]): number[] =>
@@ -134,8 +144,9 @@ const procedureAltitudes = (procedure: Procedure, cruises: number[]): Map<Overla
 
   for (const rank of new Set(parts.map((p) => p.rank))) {
     const lowest = new Map<string, number>();
-    for (const part of parts.filter((p) => p.rank === rank)) {
-      altitudesByPosition(part.vertices, solve(part)).forEach((feet, key) => {
+    // A single fix doesn't reach an altitude by itself.
+    for (const part of parts.filter((p) => p.rank === rank && p.overlay.lineSegments.length > 0)) {
+      altitudesByPosition(procedure.kind, part.vertices, solve(part)).forEach((feet, key) => {
         if (isShared(key) && !shared.has(key)) lowest.set(key, Math.min(feet, lowest.get(key) ?? Infinity));
       });
     }
@@ -166,16 +177,15 @@ const routeAltitudes = (
   const joins = new Map<string, number>();
   for (const overlay of routeProcedures(entry.route).flatMap(buildProcedureOverlays)) {
     const feet = procedures.get(overlay)?.lines.flat();
-    if (!feet) continue;
-    altitudesByPosition(verticesOf(overlay), feet).forEach((value, key) => joins.set(key, value));
+    if (!feet?.length) continue;
+    altitudesByPosition(overlay.kind, verticesOf(overlay), feet).forEach((value, key) => joins.set(key, value));
   }
   const overlay = buildRouteOverlay(entry);
   const vertices = verticesOf(overlay);
   const known = vertices.map((vertex) => {
     // The end of a SID can be the tip of an arrow, which isn't a fix.
     const join = joins.get(positionKey(vertex.coord));
-    if (vertex.altitude === 'ground') return GROUND_FT;
-    return join ?? (vertex.altitude ? cruise : null);
+    return knownAltitude(vertex) ?? join ?? (vertex.altitude ? cruise : null);
   });
   return toOverlayAltitudes(overlay, fillAltitudes(vertices, known, { start: cruise }), cruise);
 };

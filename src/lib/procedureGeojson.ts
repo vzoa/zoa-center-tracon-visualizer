@@ -1,6 +1,7 @@
 import { FixDescription, LegType, Point, Procedure, ProcedureKind, Sequence } from '~/lib/types';
-import { publishedLimits } from '~/lib/altitude';
+import { exactAltitude, publishedLimits } from '~/lib/altitude';
 import {
+  AltitudeLimits,
   angleDifference,
   ARC_DISTANCE_NM,
   ARC_THRESHOLD_DEG,
@@ -70,10 +71,10 @@ const flushSegment = (
 /** Points between two fixes, where no altitude is published. */
 const verticesOf = (coords: [number, number][]): LineVertex[] => coords.map((coord) => ({ coord }));
 
-/** A runway threshold sometimes has a published altitude. Without one, it is on the ground. */
-const runwayAltitude = (point: Point): LineVertex['altitude'] => {
+/** A runway threshold sometimes has a published altitude. Without one, it is at the airport's elevation. */
+const runwayAltitude = (point: Point, elevation: number): AltitudeLimits => {
   const limits = publishedLimits(point);
-  return limits.min === null && limits.max === null ? 'ground' : limits;
+  return limits.min === null && limits.max === null ? exactAltitude(elevation) : limits;
 };
 
 /** The vertices between two consecutive fixes when the leg to the second one is curved. */
@@ -93,9 +94,11 @@ export const buildSequenceGeometry = (
   sequence: Sequence,
   kind: ProcedureKind,
   magneticCorrection: number = 0,
+  elevation: number = 0,
 ): SequenceGeometry => {
   const lineSegments: LineSegment[] = [];
   const fixFeatures: FixFeature[] = [];
+  const fixVertices: LineVertex[] = [];
   const arrowFeatures: ArrowFeature[] = [];
 
   let currentVertices: LineVertex[] = [];
@@ -106,7 +109,7 @@ export const buildSequenceGeometry = (
   if (kind === 'sid' && sequence.runwayOrigin) {
     currentVertices.push({
       coord: [sequence.runwayOrigin.longitude, sequence.runwayOrigin.latitude],
-      altitude: 'ground',
+      altitude: exactAltitude(elevation),
     });
     previous = {
       latitude: sequence.runwayOrigin.latitude,
@@ -118,7 +121,12 @@ export const buildSequenceGeometry = (
   for (const [index, point] of sequence.points.entries()) {
     if (kind === 'app' && isMissedApproachBoundary(point)) {
       if (isRunwayThreshold(point) && hasCoords(point)) {
-        currentVertices.push({ coord: [point.longitude, point.latitude], altitude: runwayAltitude(point) });
+        const vertex: LineVertex = {
+          coord: [point.longitude, point.latitude],
+          altitude: runwayAltitude(point, elevation),
+        };
+        currentVertices.push(vertex);
+        fixVertices.push(vertex);
         fixFeatures.push({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [point.longitude, point.latitude] },
@@ -216,6 +224,7 @@ export const buildSequenceGeometry = (
       currentVertices.push(...verticesOf(curve), vertex);
     }
 
+    fixVertices.push(vertex);
     fixFeatures.push({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: coord },
@@ -227,7 +236,7 @@ export const buildSequenceGeometry = (
 
   flushSegment(lineSegments, currentVertices, false);
 
-  return { lineSegments, fixFeatures, arrowFeatures };
+  return { lineSegments, fixFeatures, fixVertices, arrowFeatures };
 };
 
 export const procedureKey = (procedure: Procedure): string =>

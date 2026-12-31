@@ -6,8 +6,13 @@ const MAX_FEET = MAX_ALT_VALUE * 100;
 
 export const NO_LIMITS: AltitudeLimits = { min: null, max: null };
 
-/** Height on the 3D map, with the same exaggeration as the sectors. */
-export const feetToMapMeters = (feet: number): number => (feet * ALTITUDE_SCALE) / 100;
+export const exactAltitude = (feet: number): AltitudeLimits => ({ min: feet, max: feet });
+
+/**
+ * Height on the 3D map, with the same exaggeration as the sectors. The map is flat at sea level, so
+ * what is below it (KTRM is at -114 ft) is drawn on it.
+ */
+export const feetToMapMeters = (feet: number): number => (Math.max(0, feet) * ALTITUDE_SCALE) / 100;
 
 /** Navdata altitudes are feet (`10000`) or flight levels (`FL240`). */
 export const parseAltitude = (value: string | null | undefined): number | null => {
