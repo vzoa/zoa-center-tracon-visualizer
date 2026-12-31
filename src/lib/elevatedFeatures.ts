@@ -81,6 +81,38 @@ const circleAround = ([lon, lat]: [number, number]): [number, number][] => {
   return [...ring, ring[0]];
 };
 
+/** Length of the lines that posts are made of (degrees). Shorter ones can disappear at zoom 5. */
+const POST_LENGTH_DEG = 0.0014;
+
+/**
+ * Posts from the ground up to the fixes. Each is a line of almost no length that climbs from 0 ft, so
+ * that its width is in pixels, unlike that of an extrusion. A line has no width seen along it, so a
+ * post is made of two, across each other.
+ */
+export const fixPosts = (fixes: ElevatedFix[]): FeatureCollection<LineString> =>
+  collection(
+    fixes
+      .filter(({ feet }) => feet > 0)
+      .flatMap(({ feature, feet }) => {
+        const [lon, lat] = feature.geometry.coordinates;
+        const half = POST_LENGTH_DEG / 2;
+        return [
+          [
+            [lon - half, lat],
+            [lon + half, lat],
+          ],
+          [
+            [lon, lat - half],
+            [lon, lat + half],
+          ],
+        ].map((coordinates) => ({
+          type: 'Feature' as const,
+          geometry: { type: 'LineString' as const, coordinates },
+          properties: { elevation: [0, feetToMapMeters(feet)] },
+        }));
+      }),
+  );
+
 /** Flat cylinders, because circle layers can't be raised. */
 export const elevatedMarkers = (fixes: ElevatedFix[]): FeatureCollection<Polygon> =>
   collection(
