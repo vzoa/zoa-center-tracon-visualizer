@@ -1,9 +1,10 @@
-import { distanceBetween, LineVertex, pointBetween } from '~/lib/mapGeometry';
+import { exactAltitude, NO_LIMITS } from '~/lib/altitude';
+import { AltitudeLimits, distanceBetween, LineVertex, pointBetween } from '~/lib/mapGeometry';
 import { buildProcedureOverlays, buildRouteOverlay, Overlay, OverlayKind, routeProcedures } from '~/lib/overlay';
 import { procedureKey } from '~/lib/procedureGeojson';
 import { isRunwayTransition, isTrunkTransition } from '~/lib/routeFilter';
-import { DisplayedRoute, Route } from '~/lib/routeTypes';
-import { Procedure, Sequence } from '~/lib/types';
+import { DisplayedRoute, Route, RouteFix } from '~/lib/routeTypes';
+import { Procedure, ProcedureKind, Sequence } from '~/lib/types';
 
 /**
  * Altitudes for the 3D map. Kept apart from the overlays, because they depend on the cruise altitude:
@@ -37,6 +38,7 @@ const MIN_NM_AFTER_STAR = 10;
 const positionKey = ([lon, lat]: [number, number]): string =>
   `${(((((lon + 180) % 360) + 360) % 360) - 180).toFixed(3)},${lat.toFixed(3)}`;
 
+/** One altitude for a place, at airports and in approaches: the middle of a range, or else its only limit. */
 const knownAltitude = ({ altitude }: LineVertex): number | null => {
   if (!altitude) return null;
   const { min, max } = altitude;
@@ -169,34 +171,65 @@ const toOverlayAltitudes = (overlay: Overlay, feet: number[], profile: Profile):
   };
 };
 
+/** The altitudes allowed at a distance (NM). */
+interface Restriction {
+  at: number;
+  lowest: number;
+  highest: number;
+}
+
 /**
- * The profile of a sequence. `known`: the altitude at each vertex, where there is one. In between,
- * altitudes follow the distance. After the last one, a SID climbs to cruise. Before the first one, a
- * STAR descends from cruise. A STAR without any descends towards the airport.
+ * The profile of a SID or STAR away from the airport: up at `rate`, as high as `levelOff` and the
+ * restrictions allow. A STAR is calculated in this direction too, from its end back. It levels off
+ * below a highest altitude, and is steeper than `rate` only where a lowest altitude requires it.
  */
-const sequenceProfile = (
-  { kind, elevation = 0, airportPosition }: Procedure,
-  vertices: LineVertex[],
-  known: (number | null)[],
-  cruise: number,
-): Profile => {
-  const distances = distancesAlong(vertices);
-  const points: Profile = known.flatMap((feet, i) => (feet === null ? [] : [{ at: distances[i], feet }]));
-  if (points.length === 0) {
-    if (kind !== 'star') {
-      points.push({ at: 0, feet: elevation });
-    } else if (vertices.length > 0 && airportPosition) {
-      const [lon, lat] = vertices[vertices.length - 1].coord;
-      const direct = distanceBetween(lat, lon, airportPosition.latitude, airportPosition.longitude);
-      const nm = Math.max(MIN_NM_AFTER_STAR, direct);
-      points.push({ at: distances[distances.length - 1], feet: Math.min(cruise, elevation + nm * DESCENT_FT_PER_NM) });
-    } else {
-      points.push({ at: 0, feet: cruise });
+const profileFromAirport = (start: ProfilePoint, restrictions: Restriction[], levelOff: number, rate: number): Profile => {
+  // The altitude never goes down again, so the highest altitudes further on count too.
+  const highest = restrictions.map(({ lowest }, i) =>
+    Math.max(lowest, Math.min(levelOff, ...restrictions.slice(i).map((r) => r.highest))),
+  );
+  /** The start, and then one point per restriction. */
+  const points: Profile = [start];
+  /** The last point that is as high as allowed. The ones after it can go up when more is needed further on. */
+  let fixed = 0;
+  restrictions.forEach(({ at, lowest }, i) => {
+    const reached = points[i].feet + rate * (at - points[i].at);
+    const target = i + 1;
+    points.push({ at, feet: Math.max(lowest, Math.min(reached, highest[i])) });
+    if (reached >= highest[i]) fixed = target;
+    if (reached >= lowest) return;
+    // Too steep for `rate`: straight up from the last fixed point, by way of the highest altitudes in between.
+    while (fixed < target) {
+      const from = points[fixed];
+      let next = target;
+      const slopeTo = (point: ProfilePoint) => (point.feet - from.feet) / (point.at - from.at);
+      for (let k = fixed + 1; k < target; k++) {
+        const limit = { at: points[k].at, feet: highest[k - 1] };
+        if (limit.at > from.at && slopeTo(limit) < slopeTo(points[next])) {
+          points[k] = limit;
+          next = k;
+        }
+      }
+      for (let k = fixed + 1; k < next; k++) {
+        if (points[k].at > from.at) points[k].feet = from.feet + slopeTo(points[next]) * (points[k].at - from.at);
+      }
+      fixed = next;
     }
-  }
-  if (kind === 'sid') return [...points, ...pointsViaCruise(points[points.length - 1], null, cruise)];
-  if (kind === 'star') return [...pointsViaCruise(null, points[0], cruise), ...points];
-  return points;
+  });
+
+  const profile: Profile = [];
+  points.forEach((point, i) => {
+    const previous = points[i - 1];
+    if (previous && point.feet > previous.feet) {
+      const top = previous.at + (point.feet - previous.feet) / rate;
+      if (top < point.at) profile.push({ at: top, feet: point.feet });
+    }
+    // The start is only a guess when there is a restriction at the same place.
+    if (points[i + 1]?.at !== point.at) profile.push(point);
+  });
+  const last = points[points.length - 1];
+  if (last.feet < levelOff) profile.push({ at: last.at + (levelOff - last.feet) / rate, feet: levelOff });
+  return profile;
 };
 
 type SequencePart = 'runway' | 'trunk' | 'enroute';
@@ -206,94 +239,243 @@ const partOf = ({ identifier }: Procedure, { transition }: Sequence): SequencePa
   return isRunwayTransition(transition) ? 'runway' : 'enroute';
 };
 
-/** The order in which the sequences get their altitudes. The first ones decide where they meet the others. */
-const partOrder = (procedure: Procedure): SequencePart[] => {
-  // From the climb off the runway.
-  if (procedure.kind === 'sid') return ['runway', 'trunk', 'enroute'];
-  // The trunk of a STAR has most of the published altitudes. When only its runway sequences have one,
-  // or none has, the descent is counted back from the end.
-  const isPublishedBefore = buildProcedureOverlays(procedure).some(
-    (overlay, i) =>
-      partOf(procedure, procedure.sequences[i]) !== 'runway' &&
-      verticesOf(overlay).some((vertex) => knownAltitude(vertex) !== null),
+/**
+ * The order in which the sequences get their altitudes. The first ones decide where they meet the
+ * others. SIDs and STARs from the airport out. The trunk of an approach has most of its altitudes.
+ */
+const partOrder = (kind: ProcedureKind): SequencePart[] =>
+  kind === 'app' ? ['trunk', 'enroute', 'runway'] : ['runway', 'trunk', 'enroute'];
+
+/** The altitudes that both allow, or the first when there are none. */
+const bothLimits = (a: AltitudeLimits, b: AltitudeLimits): AltitudeLimits => {
+  const min = Math.max(a.min ?? -Infinity, b.min ?? -Infinity);
+  const max = Math.min(a.max ?? Infinity, b.max ?? Infinity);
+  if (min > max) return a;
+  return { min: Number.isFinite(min) ? min : null, max: Number.isFinite(max) ? max : null };
+};
+
+/** How a sequence is flown. */
+interface Flight {
+  /** As filed. Published lowest altitudes above it don't count. */
+  cruise: number;
+  /** Where it levels off: the cruise altitude, or less on a route that is too short for it. */
+  levelOff: number;
+  /** Where the en-route line of a short route joins, and the altitude it can have there. */
+  routeEnd?: { key: string; feet: number };
+}
+
+interface SequenceItem extends Flight {
+  overlay: Overlay;
+  vertices: LineVertex[];
+  distances: number[];
+  /**
+   * Published, but no lowest altitude above cruise. In an approach, "at or above" is used as the exact
+   * altitude, because that is normally flown.
+   */
+  limits: AltitudeLimits[];
+  /** Per vertex, its position when this is where the other sequences join. */
+  joins: (string | null)[];
+  part: SequencePart;
+}
+
+const sequenceItem = (procedure: Procedure, overlay: Overlay, sequence: Sequence, flight: Flight): SequenceItem => {
+  const vertices = verticesOf(overlay);
+  const keys = vertices.map((v) => positionKey(v.coord));
+  return {
+    ...flight,
+    overlay,
+    vertices,
+    distances: distancesAlong(vertices),
+    limits: vertices.map((vertex) => {
+      const { min, max } = vertex.altitude ?? NO_LIMITS;
+      if (procedure.kind !== 'app') return { min: min === null ? null : Math.min(min, flight.cruise), max };
+      const exact = knownAltitude(vertex);
+      return exact === null ? NO_LIMITS : exactAltitude(exact);
+    }),
+    // At the last pass of a SID, and the first pass of a STAR or approach (see `altitudesByPosition`).
+    joins: keys.map((key, i) => {
+      const pass = procedure.kind === 'sid' ? keys.lastIndexOf(key) : keys.indexOf(key);
+      return pass === i ? key : null;
+    }),
+    part: partOf(procedure, sequence),
+  };
+};
+
+/** Where sequences meet: what they publish there, and later the altitude that they get. */
+interface Join {
+  limits: AltitudeLimits;
+  feet: number | null;
+}
+
+const sequenceProfile = (
+  { kind, elevation = 0, airportPosition }: Procedure,
+  { vertices, distances, levelOff }: SequenceItem,
+  allowed: AltitudeLimits[],
+): Profile => {
+  const restrictions = allowed.flatMap(({ min, max }, i): Restriction[] =>
+    min === null && max === null ? [] : [{ at: distances[i], lowest: min ?? -Infinity, highest: max ?? Infinity }],
   );
-  return procedure.kind === 'app' || isPublishedBefore ? ['trunk', 'enroute', 'runway'] : ['runway', 'trunk', 'enroute'];
+
+  if (kind === 'app') {
+    return restrictions.length > 0
+      ? restrictions.map(({ at, lowest }) => ({ at, feet: lowest }))
+      : [{ at: 0, feet: elevation }];
+  }
+  if (kind === 'sid') return profileFromAirport({ at: 0, feet: elevation }, restrictions, levelOff, CLIMB_FT_PER_NM);
+
+  // From the end of the STAR back, with the airport as the start. Without its position, the end is as
+  // high as the restrictions allow.
+  const length = distances[distances.length - 1] ?? 0;
+  const [lon, lat] = vertices[vertices.length - 1]?.coord ?? [0, 0];
+  const nmToAirport = airportPosition
+    ? Math.max(MIN_NM_AFTER_STAR, distanceBetween(lat, lon, airportPosition.latitude, airportPosition.longitude))
+    : levelOff / DESCENT_FT_PER_NM;
+  const fromEnd = restrictions.map((r) => ({ ...r, at: length - r.at })).reverse();
+  return profileFromAirport({ at: -nmToAirport, feet: elevation }, fromEnd, levelOff, DESCENT_FT_PER_NM)
+    .map((p) => ({ at: length - p.at, feet: p.feet }))
+    .reverse();
 };
 
 /**
- * The altitudes of all sequences of a procedure, with a cruise altitude for each sequence. Where
- * sequences meet, they get the same altitude: the published one, or else the lowest that the
- * sequences of the first part reach there.
+ * On a short route, a published altitude can be above what the route reaches before the STAR. Then the
+ * climb continues on the STAR. In the same way, the descent can start on the SID. `feet`: the altitudes
+ * of the profile at the vertices.
  */
-const procedureAltitudes = (procedure: Procedure, cruises: number[]): Map<Overlay, OverlayAltitudes> => {
-  const sequences = buildProcedureOverlays(procedure).map((overlay, i) => ({
-    overlay,
-    vertices: verticesOf(overlay),
-    cruise: cruises[i],
-    part: partOf(procedure, procedure.sequences[i]),
-  }));
-  type SequenceItem = (typeof sequences)[number];
+const joinRoute = (
+  kind: ProcedureKind,
+  { distances, limits, joins, routeEnd }: SequenceItem,
+  profile: Profile,
+  feet: number[],
+  isShared: (key: string) => boolean,
+): Profile => {
+  const end = routeEnd ? joins.indexOf(routeEnd.key) : -1;
+  if (!routeEnd || end < 0 || routeEnd.feet >= feet[end]) return profile;
+  const start = Math.max(routeEnd.feet, limits[end].min ?? 0);
+  /** The distance from the join, along the rest of the sequence. */
+  const distance = (at: number) => Math.max(0, kind === 'sid' ? distances[end] - at : at - distances[end]);
 
-  const uses = new Map<string, number>();
-  for (const { vertices } of sequences) {
-    const fixes = new Set(vertices.filter((v) => v.altitude !== undefined).map((v) => positionKey(v.coord)));
-    fixes.forEach((key) => uses.set(key, (uses.get(key) ?? 0) + 1));
-  }
-  const isShared = (key: string) => (uses.get(key) ?? 0) > 1;
+  // Steeper when it has to be for a published altitude, or to meet the other sequences.
+  const rate = distances.reduce(
+    (steepest, at, i) => {
+      const required = isShared(joins[i] ?? '') ? feet[i] : (limits[i].min ?? 0);
+      return distance(at) > MIN_POINT_DISTANCE_NM ? Math.max(steepest, (required - start) / distance(at)) : steepest;
+    },
+    kind === 'sid' ? DESCENT_FT_PER_NM : CLIMB_FT_PER_NM,
+  );
+  /** How far the profile is above the altitude that the route can have there. */
+  const excess = ({ at, feet: height }: ProfilePoint) => height - (start + rate * distance(at));
+  const points = [...profile, { at: distances[end], feet: feet[end] }].sort((a, b) => a.at - b.at);
+  return points.flatMap((point, i) => {
+    const lowered = { at: point.at, feet: point.feet - Math.max(0, excess(point)) };
+    const previous = points[i - 1];
+    if (!previous || excess(previous) > 0 === excess(point) > 0) return [lowered];
+    const fraction = excess(previous) / (excess(previous) - excess(point));
+    const at = previous.at + fraction * (point.at - previous.at);
+    return [{ at, feet: previous.feet + fraction * (point.feet - previous.feet) }, lowered];
+  });
+};
 
-  const order = partOrder(procedure);
-  const shared = new Map<string, number>();
-  for (const { vertices } of order.flatMap((part) => sequences.filter((s) => s.part === part))) {
-    altitudesByPosition(procedure.kind, vertices, vertices.map(knownAltitude)).forEach((feet, key) => {
-      if (isShared(key) && !shared.has(key)) shared.set(key, feet);
+/**
+ * The altitudes of all sequences of a procedure, each with its own cruise altitude. Where
+ * sequences meet, they get the same altitude: the lowest that the sequences of the first part reach
+ * there, unless they publish different ones.
+ */
+const procedureAltitudes = (procedure: Procedure, flights: Flight[]): Map<Overlay, OverlayAltitudes> => {
+  const sequences = buildProcedureOverlays(procedure).map((overlay, i) =>
+    sequenceItem(procedure, overlay, procedure.sequences[i], flights[i]),
+  );
+  const order = partOrder(procedure.kind);
+  const inOrder = order.flatMap((part) => sequences.filter((s) => s.part === part));
+
+  const joinAt = new Map<string, Join>();
+  const seen = new Set<string>();
+  for (const { vertices, limits, joins } of inOrder) {
+    joins.forEach((key, i) => {
+      if (key === null || !vertices[i].altitude) return;
+      const join = joinAt.get(key);
+      joinAt.set(key, { limits: join ? bothLimits(join.limits, limits[i]) : limits[i], feet: null });
+      if (join) seen.add(key);
     });
   }
+  for (const key of joinAt.keys()) if (!seen.has(key)) joinAt.delete(key);
 
-  const solve = ({ vertices, cruise }: SequenceItem) => {
-    const known = vertices.map((v) => knownAltitude(v) ?? shared.get(positionKey(v.coord)) ?? null);
-    const profile = sequenceProfile(procedure, vertices, known, cruise);
-    const distances = distancesAlong(vertices);
-    return { profile, feet: known.map((feet, i) => feet ?? altitudeOn(profile, distances[i])) };
+  const allowedAt = ({ limits, joins, cruise }: SequenceItem): AltitudeLimits[] =>
+    limits.map((own, i) => {
+      const join = joinAt.get(joins[i] ?? '');
+      if (!join) return own;
+      if (join.feet !== null) return bothLimits(own, exactAltitude(join.feet));
+      // The other sequences can have a higher cruise altitude (transitions that the route doesn't use).
+      const { min, max } = join.limits;
+      return bothLimits(own, { min: min === null || procedure.kind === 'app' ? min : Math.min(min, cruise), max });
+    });
+
+  // A SID doesn't go down again, and a STAR not up. So where sequences meet, the highest altitudes
+  // further from the airport count too, and the lowest ones closer to it.
+  const passOn = (sequence: SequenceItem, side: 'min' | 'max') => {
+    const allowed = allowedAt(sequence);
+    const path = sequence.joins.map((key, i) => ({ join: joinAt.get(key ?? ''), limit: allowed[i][side] }));
+    if ((procedure.kind === 'sid') === (side === 'max')) path.reverse();
+    let passed: number | null = null;
+    for (const { join, limit } of path) {
+      if (limit !== null) passed = passed === null ? limit : Math[side === 'max' ? 'min' : 'max'](passed, limit);
+      if (join) join.limits = bothLimits(join.limits, { ...NO_LIMITS, [side]: passed });
+    }
+  };
+  if (procedure.kind !== 'app') {
+    [...inOrder].reverse().forEach((sequence) => passOn(sequence, 'max'));
+    inOrder.forEach((sequence) => passOn(sequence, 'min'));
+  }
+
+  const solve = (sequence: SequenceItem) => {
+    const allowed = allowedAt(sequence);
+    const profile = sequenceProfile(procedure, sequence, allowed);
+    // In an approach, a line can have two altitudes at the same place (a procedure turn at APIME, KRNO I35L).
+    const feet = sequence.distances.map((at, i) => (procedure.kind === 'app' && allowed[i].min) || altitudeOn(profile, at));
+    return { profile, feet };
   };
 
-  const result = new Map<Overlay, OverlayAltitudes>();
+  // A single fix doesn't reach an altitude by itself, so it comes last and takes the one of the others.
   const hasLine = ({ overlay }: SequenceItem) => overlay.lineSegments.length > 0;
   for (const part of order) {
-    const solved = sequences
-      .filter((s) => s.part === part && hasLine(s))
-      .map((sequence) => ({ sequence, own: solve(sequence) }));
+    const ofPart = sequences.filter((s) => s.part === part && hasLine(s));
     const lowest = new Map<string, number>();
-    for (const { sequence, own } of solved) {
-      altitudesByPosition(procedure.kind, sequence.vertices, own.feet).forEach((feet, key) => {
-        if (isShared(key) && !shared.has(key)) lowest.set(key, Math.min(feet, lowest.get(key) ?? Infinity));
-      });
+    // A lower altitude at one join can lower the next one too, so repeat until nothing changes.
+    for (let changed = true; changed; ) {
+      changed = false;
+      for (const sequence of ofPart) {
+        const { feet } = solve(sequence);
+        sequence.joins.forEach((key, i) => {
+          const join = joinAt.get(key ?? '');
+          // Whole feet, like the published altitudes: 8,999.99 would conflict with "at or above 9,000".
+          const reached = Math.round(feet[i]);
+          if (key === null || !join || join.feet !== null || reached >= (lowest.get(key) ?? Infinity)) return;
+          lowest.set(key, reached);
+          join.limits = bothLimits(join.limits, { min: null, max: reached });
+          changed = true;
+        });
+      }
     }
-    lowest.forEach((feet, key) => shared.set(key, feet));
-    for (const { sequence, own } of solved) {
-      // Again only when another sequence is lower somewhere: known altitudes straighten the bends between them.
-      const isLowest = sequence.vertices.every(
-        ({ coord }, i) => own.feet[i] <= (lowest.get(positionKey(coord)) ?? Infinity) + 1,
-      );
-      const { feet, profile } = isLowest ? own : solve(sequence);
-      result.set(sequence.overlay, toOverlayAltitudes(sequence.overlay, feet, profile));
-    }
+    lowest.forEach((feet, key) => joinAt.set(key, { ...joinAt.get(key)!, feet }));
   }
-  // A single fix doesn't reach an altitude by itself, so it takes the one of the others.
-  for (const sequence of sequences.filter((s) => !hasLine(s))) {
-    const { feet, profile } = solve(sequence);
-    result.set(sequence.overlay, toOverlayAltitudes(sequence.overlay, feet, profile));
-  }
-  return result;
+  return new Map(
+    sequences.map((sequence) => {
+      const { feet, profile } = solve(sequence);
+      if (!sequence.routeEnd) return [sequence.overlay, toOverlayAltitudes(sequence.overlay, feet, profile)];
+      const joined = joinRoute(procedure.kind, sequence, profile, feet, (key) => joinAt.has(key));
+      const joinedFeet = sequence.distances.map((at) => altitudeOn(joined, at));
+      return [sequence.overlay, toOverlayAltitudes(sequence.overlay, joinedFeet, joined)];
+    }),
+  );
 };
 
 /** The last result per procedure, so that a change elsewhere on the map doesn't set the same data again. */
 const procedureCache = new WeakMap<Procedure, { key: string; altitudes: Map<Overlay, OverlayAltitudes> }>();
 
-const cachedProcedureAltitudes = (procedure: Procedure, cruises: number[]): Map<Overlay, OverlayAltitudes> => {
-  const key = cruises.join();
+const cachedProcedureAltitudes = (procedure: Procedure, flights: Flight[]): Map<Overlay, OverlayAltitudes> => {
+  const key = JSON.stringify(flights);
   const cached = procedureCache.get(procedure);
   if (cached?.key === key) return cached.altitudes;
-  const altitudes = procedureAltitudes(procedure, cruises);
+  const altitudes = procedureAltitudes(procedure, flights);
   procedureCache.set(procedure, { key, altitudes });
   return altitudes;
 };
@@ -329,18 +511,28 @@ const routeEnds = (
 };
 
 /**
- * The cruise altitude, or less on a route that is too short for it: what the SID can reach before the
- * descent has to start, and the STAR before the climb has ended (KSFO to KRNO, `TRUKN2 ORRCA ORRCA1`).
+ * How the SID and STAR of a route are flown. On a route that is too short for its cruise altitude, they
+ * level off at what the SID can reach before the descent has to start, and the STAR before the climb
+ * has ended (KSFO to KRNO, `TRUKN2 ORRCA ORRCA1`).
  */
-const reachableCruise = (entry: DisplayedRoute, cruise: number): number => {
+const routeFlights = (entry: DisplayedRoute, cruise: number): { sid: Flight; star: Flight } => {
+  const { sidProcedure, starProcedure, sidExitFix, starEntryFix } = entry.route;
   const altitudes = new Map<Overlay, OverlayAltitudes>();
-  for (const procedure of [entry.route.sidProcedure, entry.route.starProcedure]) {
+  for (const procedure of [sidProcedure, starProcedure]) {
     if (!procedure) continue;
-    procedureAltitudes(procedure, procedure.sequences.map(() => cruise)).forEach((v, overlay) => altitudes.set(overlay, v));
+    const flights = procedure.sequences.map(() => ({ cruise, levelOff: cruise }));
+    procedureAltitudes(procedure, flights).forEach((v, overlay) => altitudes.set(overlay, v));
   }
   const { from, to } = routeEnds(entry, altitudes);
-  if (!from || !to) return cruise;
-  return Math.min(cruise, from.feet + CLIMB_FT_PER_NM * to.at, to.feet + DESCENT_FT_PER_NM * to.at);
+  if (!from || !to) return { sid: { cruise, levelOff: cruise }, star: { cruise, levelOff: cruise } };
+  const afterClimb = from.feet + CLIMB_FT_PER_NM * to.at;
+  const beforeDescent = to.feet + DESCENT_FT_PER_NM * to.at;
+  const levelOff = Math.min(cruise, afterClimb, beforeDescent);
+  const endAt = (fix: RouteFix | null, feet: number) => fix && { key: positionKey([fix.lon, fix.lat]), feet };
+  return {
+    sid: { cruise, levelOff, routeEnd: endAt(sidExitFix, beforeDescent) ?? undefined },
+    star: { cruise, levelOff, routeEnd: endAt(starEntryFix, afterClimb) ?? undefined },
+  };
 };
 
 /**
@@ -372,29 +564,32 @@ export const buildOverlayAltitudes = (
 ): Map<Overlay, OverlayAltitudes> => {
   // By id: the sidebar and the routes have their own copies of a procedure, and both get the same altitudes.
   const cruiseByProcedure = new Map<string, number>();
-  const cruiseByOverlay = new Map<string, number>();
+  const flightByOverlay = new Map<string, Flight>();
   const all = new Set(procedures);
-  const cruiseByRoute = new Map(routes.map((entry) => [entry, reachableCruise(entry, cruiseOf(entry.id))]));
-  for (const [{ id, route }, cruise] of cruiseByRoute) {
-    for (const procedure of [route.sidProcedure, route.starProcedure]) {
+  for (const entry of routes) {
+    const cruise = cruiseOf(entry.id);
+    const flights = routeFlights(entry, cruise);
+    for (const procedure of [entry.route.sidProcedure, entry.route.starProcedure]) {
       if (!procedure) continue;
       all.add(procedure);
       // For the sequences that no route uses, when the procedure is also checked in the sidebar.
-      cruiseByProcedure.set(procedureKey(procedure), cruiseOf(id));
+      cruiseByProcedure.set(procedureKey(procedure), cruise);
     }
-    for (const overlay of routeProcedures(route).flatMap(buildProcedureOverlays)) {
-      cruiseByOverlay.set(overlay.id, cruise);
+    for (const overlay of routeProcedures(entry.route).flatMap(buildProcedureOverlays)) {
+      flightByOverlay.set(overlay.id, overlay.kind === 'sid' ? flights.sid : flights.star);
     }
   }
 
   const altitudes = new Map<Overlay, OverlayAltitudes>();
   for (const procedure of all) {
     const cruise = cruiseByProcedure.get(procedureKey(procedure)) ?? defaultCruise;
-    const cruises = buildProcedureOverlays(procedure).map((o) => cruiseByOverlay.get(o.id) ?? cruise);
-    cachedProcedureAltitudes(procedure, cruises).forEach((value, overlay) => altitudes.set(overlay, value));
+    const flights = buildProcedureOverlays(procedure).map(
+      (o) => flightByOverlay.get(o.id) ?? { cruise, levelOff: cruise },
+    );
+    cachedProcedureAltitudes(procedure, flights).forEach((value, overlay) => altitudes.set(overlay, value));
   }
-  cruiseByRoute.forEach((cruise, entry) => {
-    altitudes.set(buildRouteOverlay(entry), routeAltitudes(entry, cruise, altitudes));
-  });
+  for (const entry of routes) {
+    altitudes.set(buildRouteOverlay(entry), routeAltitudes(entry, cruiseOf(entry.id), altitudes));
+  }
   return altitudes;
 };
