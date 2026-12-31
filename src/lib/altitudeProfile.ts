@@ -567,9 +567,29 @@ const routeAltitudes = (
   return toOverlayAltitudes(overlay, feet, profile);
 };
 
-/** Without a route, nothing is filed. So the default cruise altitude doesn't lower published altitudes. */
-const cruiseWithoutRoute = (procedure: Procedure, defaultCruise: number): number =>
-  Math.max(defaultCruise, ...buildProcedureOverlays(procedure).flatMap(verticesOf).map((v) => v.altitude?.min ?? 0));
+/**
+ * The cruise altitude of each sequence. Without a route, nothing is filed. So the default cruise altitude
+ * doesn't lower the altitudes that are published for the fixes of a sequence, and of the runways and the
+ * trunk before or after it. Those of fixes that only other transitions pass don't count: on HOOVR8
+ * (KLAS), only the transition to BAVPE has to be at FL180.
+ */
+const cruisesWithoutRoute = (procedure: Procedure, defaultCruise: number): number[] => {
+  const vertices = buildProcedureOverlays(procedure).map(verticesOf);
+  if (!vertices.flat().some((v) => (v.altitude?.min ?? 0) > defaultCruise)) return vertices.map(() => defaultCruise);
+
+  const keys = vertices.map((own) => own.map((v) => positionKey(v.coord)));
+  /** Per position, the highest "at or above" of all sequences. */
+  const lowestAt = new Map<string, number>();
+  vertices.forEach((own, i) =>
+    own.forEach(({ altitude }, k) => {
+      const key = keys[i][k];
+      lowestAt.set(key, Math.max(lowestAt.get(key) ?? 0, altitude?.min ?? 0));
+    }),
+  );
+  const cruiseFor = (passed: string[]) => Math.max(defaultCruise, ...passed.map((key) => lowestAt.get(key) ?? 0));
+  const shared = cruiseFor(keys.filter((_, i) => partOf(procedure, procedure.sequences[i]) !== 'enroute').flat());
+  return keys.map((own) => Math.max(shared, cruiseFor(own)));
+};
 
 /**
  * The altitudes of everything on the map. `routes` in the order they were built: a sequence that
@@ -601,10 +621,12 @@ export const buildOverlayAltitudes = (
 
   const altitudes = new Map<Overlay, OverlayAltitudes>();
   for (const procedure of all) {
-    const cruise = cruiseByProcedure.get(procedureKey(procedure)) ?? cruiseWithoutRoute(procedure, defaultCruise);
-    const flights = buildProcedureOverlays(procedure).map(
-      (o) => flightByOverlay.get(o.id) ?? { cruise, levelOff: cruise },
-    );
+    const filed = cruiseByProcedure.get(procedureKey(procedure));
+    const cruises = filed === undefined ? cruisesWithoutRoute(procedure, defaultCruise) : [];
+    const flights = buildProcedureOverlays(procedure).map((overlay, i): Flight => {
+      const cruise = filed ?? cruises[i];
+      return flightByOverlay.get(overlay.id) ?? { cruise, levelOff: cruise };
+    });
     cachedProcedureAltitudes(procedure, flights).forEach((value, overlay) => altitudes.set(overlay, value));
   }
   for (const entry of routes) {

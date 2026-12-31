@@ -1,4 +1,4 @@
-import { mercatorY, pointBetween } from '~/lib/mapGeometry';
+import { distanceBetween, mercatorY, pointBetween } from '~/lib/mapGeometry';
 import { ElevatedPoint } from '~/lib/altitudeProfile';
 import { SectorPolygon } from '~/lib/altitudeView';
 import { mergeAltitudeBands } from '~/lib/sectorCombinations';
@@ -19,6 +19,11 @@ export interface SectorVolume {
 
 /** Limits belong to the sector: a line at FL190 is inside a sector up to FL190. */
 const TOLERANCE_FT = 1;
+/**
+ * The outlines of neighboring sectors don't meet exactly. Along the procedures of nine airports, with all
+ * sectors checked, such gaps are up to 0.27 NM long, and the real ones more than 1 NM.
+ */
+const MIN_GAP_NM = 0.5;
 
 export const sectorVolumes = (polygons: SectorPolygon[]): SectorVolume[] =>
   polygons.map(({ rings, minAlt, maxAlt }) => {
@@ -69,7 +74,7 @@ export interface LinePiece {
 }
 
 /** Cuts the straight line between two points where it enters or leaves the sectors. */
-export const cutAtSectors = (from: ElevatedPoint, to: ElevatedPoint, volumes: SectorVolume[]): LinePiece[] => {
+const cutAtSectors = (from: ElevatedPoint, to: ElevatedPoint, volumes: SectorVolume[]): LinePiece[] => {
   const turns = Math.round((from.coord[0] + to.coord[0]) / 720);
   const [a, b] = [project(from.coord, turns), project(to.coord, turns)];
   const near = volumes.filter(({ min, max }) =>
@@ -97,4 +102,25 @@ export const cutAtSectors = (from: ElevatedPoint, to: ElevatedPoint, volumes: Se
   const pointAt = (t: number): ElevatedPoint =>
     t === 0 ? from : t === 1 ? to : { coord: pointBetween(from.coord, to.coord, t), feet: from.feet + climb * t };
   return parts.map(({ end, inside }, i) => ({ points: [pointAt(parts[i - 1]?.end ?? 0), pointAt(end)], inside }));
+};
+
+const lengthNm = ({ points: [a, b] }: LinePiece): number =>
+  distanceBetween(a.coord[1], a.coord[0], b.coord[1], b.coord[0]);
+
+/** The pieces of a line, cut at its points and where it enters or leaves the sectors. */
+export const cutLineAtSectors = (points: ElevatedPoint[], volumes: SectorVolume[]): LinePiece[] => {
+  const pieces = points.slice(1).flatMap((point, i) => cutAtSectors(points[i], point, volumes));
+  /** The pieces outside since the line left the sectors. */
+  let gap: LinePiece[] = [];
+  let hasBeenInside = false;
+  for (const piece of pieces) {
+    if (!piece.inside) {
+      gap.push(piece);
+      continue;
+    }
+    if (hasBeenInside && gap.reduce((nm, p) => nm + lengthNm(p), 0) < MIN_GAP_NM) gap.forEach((p) => (p.inside = true));
+    gap = [];
+    hasBeenInside = true;
+  }
+  return pieces;
 };

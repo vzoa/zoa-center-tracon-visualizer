@@ -3,7 +3,7 @@ import { feetToMapMeters } from '~/lib/altitude';
 import { OverlayAltitudes } from '~/lib/altitudeProfile';
 import { fixFeatureKey, FixFeature } from '~/lib/mapGeometry';
 import { Overlay, pickBetterFix } from '~/lib/overlay';
-import { cutAtSectors, isPointInside, SectorVolume } from '~/lib/sectorVolumes';
+import { cutLineAtSectors, isPointInside, SectorVolume } from '~/lib/sectorVolumes';
 
 /** GeoJSON for the 3D map. Heights are in map meters (`feetToMapMeters`). */
 
@@ -27,18 +27,15 @@ export const elevatedLines = (
 ): FeatureCollection<LineString> =>
   collection(
     altitudes.lines.flatMap((points, s) =>
-      points
-        .slice(1)
-        .flatMap((point, i) => cutAtSectors(points[i], point, sectors))
-        .map(({ points: ends, inside }) => ({
-          type: 'Feature' as const,
-          geometry: { type: 'LineString' as const, coordinates: ends.map((p) => p.coord) },
-          properties: {
-            dashed: overlay.lineSegments[s].dashed,
-            inside,
-            elevation: ends.map((p) => feetToMapMeters(p.feet)),
-          },
-        })),
+      cutLineAtSectors(points, sectors).map(({ points: ends, inside }) => ({
+        type: 'Feature' as const,
+        geometry: { type: 'LineString' as const, coordinates: ends.map((p) => p.coord) },
+        properties: {
+          dashed: overlay.lineSegments[s].dashed,
+          inside,
+          elevation: ends.map((p) => feetToMapMeters(p.feet)),
+        },
+      })),
     ),
   );
 
