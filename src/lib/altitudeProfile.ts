@@ -342,9 +342,13 @@ const sequenceProfile = (
   const direct = nmFromAirport(vertices[vertices.length - 1]);
   const nmToAirport = direct === null ? levelOff / DESCENT_FT_PER_NM : Math.max(MIN_NM_AFTER_STAR, direct);
   const fromEnd = restrictions.map((r) => ({ ...r, at: length - r.at })).reverse();
-  return profileFromAirport({ at: -nmToAirport, feet: elevation }, fromEnd, levelOff, DESCENT_FT_PER_NM)
+  const profile = profileFromAirport({ at: -nmToAirport, feet: elevation }, fromEnd, levelOff, DESCENT_FT_PER_NM)
     .map((p) => ({ at: length - p.at, feet: p.feet }))
     .reverse();
+
+  // On radar vectors after the last fix, the altitude of that fix is kept until ATC gives a lower one.
+  const lastFix = distances[vertices.findLastIndex((v) => v.altitude)] ?? length;
+  return [...profile.filter((p) => p.at < lastFix), { at: lastFix, feet: altitudeOn(profile, lastFix) }];
 };
 
 /**
