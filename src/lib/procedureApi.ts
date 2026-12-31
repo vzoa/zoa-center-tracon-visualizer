@@ -1,5 +1,5 @@
 import { isValidNavdataIdentifier, navdataAirportUrl, navdataUrl } from '~/lib/config';
-import { isValidCoord } from '~/lib/mapGeometry';
+import { coordPair, isValidCoord } from '~/lib/mapGeometry';
 import { AirportInfo, Procedure, ProcedureKind } from '~/lib/types';
 
 export interface AirportProcedurePack {
@@ -183,9 +183,12 @@ export const applyAirportProcedureAnnotations = (pack: AirportProcedurePack): vo
   annotateSidRunwayOrigins(pack.sids, runwayCoordsFromApproaches(pack.apps));
   const magneticCorrection =
     info && info.courseType === 'Magnetic' && info.variation !== null ? info.variation : undefined;
+  const position = info && coordPair(info);
+  const airportPosition = position ? { latitude: position.lat, longitude: position.lon } : undefined;
   for (const p of [...pack.sids, ...pack.stars, ...pack.apps]) {
     p.magneticCorrection = magneticCorrection;
     p.elevation = info?.elevation ?? undefined;
+    p.airportPosition = airportPosition;
   }
 };
 

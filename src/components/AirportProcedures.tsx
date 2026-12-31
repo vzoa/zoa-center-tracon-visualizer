@@ -204,8 +204,8 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                   <Show when={section.infoFailed}>
                     <p class="text-red-400 text-xs">
                       Could not load the magnetic variation and the elevation, so headings and curved legs are
-                      drawn in the wrong direction, and SIDs start at 0 ft in 3D. Remove the airport and add it again
-                      to retry.
+                      drawn in the wrong direction. In 3D, SIDs start at 0 ft, and STARs without altitudes stay at
+                      cruise. Remove the airport and add it again to retry.
                     </p>
                   </Show>
                   <Show when={section.runwaysFailed}>

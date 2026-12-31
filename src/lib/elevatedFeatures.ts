@@ -17,16 +17,19 @@ const collection = <G extends LineString | Point | Polygon>(features: Feature<G>
 });
 
 /**
- * One feature per pair of vertices, with the heights of both ends in `elevation`. The layer
+ * One feature per pair of points, with the heights of both ends in `elevation`. The layer
  * interpolates between them over `line-progress`, which is only exact for a line of two points.
  */
 export const elevatedLines = (overlay: Overlay, altitudes: OverlayAltitudes): FeatureCollection<LineString> =>
   collection(
-    overlay.lineSegments.flatMap(({ vertices, dashed }, s) =>
-      vertices.slice(1).map((vertex, i) => ({
+    altitudes.lines.flatMap((points, s) =>
+      points.slice(1).map((point, i) => ({
         type: 'Feature' as const,
-        geometry: { type: 'LineString' as const, coordinates: [vertices[i].coord, vertex.coord] },
-        properties: { dashed, elevation: [altitudes.lines[s][i], altitudes.lines[s][i + 1]].map(feetToMapMeters) },
+        geometry: { type: 'LineString' as const, coordinates: [points[i].coord, point.coord] },
+        properties: {
+          dashed: overlay.lineSegments[s].dashed,
+          elevation: [points[i].feet, point.feet].map(feetToMapMeters),
+        },
       })),
     ),
   );

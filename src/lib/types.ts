@@ -279,6 +279,8 @@ export interface Procedure {
   magneticCorrection?: number;
   /** Elevation of the airport in feet. Undefined when airport metadata is unavailable. */
   elevation?: number;
+  /** Undefined when airport metadata is unavailable. */
+  airportPosition?: { latitude: number; longitude: number };
 }
 
 export interface Sequence {
@@ -317,7 +319,7 @@ export interface ProcedureSubsection {
 export interface AirportSection {
   id: string;
   isExpanded: boolean;
-  /** Magnetic courses are then drawn as if they were true, and SIDs start at 0 ft in 3D. */
+  /** Magnetic courses are then drawn as if they were true. In 3D, SIDs start at 0 ft, and STARs without altitudes stay at cruise. */
   infoFailed: boolean;
   /** SIDs are then drawn without the legs from the runway: its position comes from the approaches. */
   runwaysFailed: boolean;
