@@ -3,6 +3,7 @@ import { feetToMapMeters } from '~/lib/altitude';
 import { OverlayAltitudes } from '~/lib/altitudeProfile';
 import { fixFeatureKey, FixFeature } from '~/lib/mapGeometry';
 import { Overlay, pickBetterFix } from '~/lib/overlay';
+import { cutAtSectors, isPointInside, SectorVolume } from '~/lib/sectorVolumes';
 
 /** GeoJSON for the 3D map. Heights are in map meters (`feetToMapMeters`). */
 
@@ -17,27 +18,44 @@ const collection = <G extends LineString | Point>(features: Feature<G>[]): Featu
 /**
  * One feature per pair of points, with the heights of both ends in `elevation`. The layer
  * interpolates between them over `line-progress`, which is only exact for a line of two points.
+ * Also cut where the line enters or leaves the `sectors`.
  */
-export const elevatedLines = (overlay: Overlay, altitudes: OverlayAltitudes): FeatureCollection<LineString> =>
+export const elevatedLines = (
+  overlay: Overlay,
+  altitudes: OverlayAltitudes,
+  sectors: SectorVolume[],
+): FeatureCollection<LineString> =>
   collection(
     altitudes.lines.flatMap((points, s) =>
-      points.slice(1).map((point, i) => ({
-        type: 'Feature' as const,
-        geometry: { type: 'LineString' as const, coordinates: [points[i].coord, point.coord] },
-        properties: {
-          dashed: overlay.lineSegments[s].dashed,
-          elevation: [points[i].feet, point.feet].map(feetToMapMeters),
-        },
-      })),
+      points
+        .slice(1)
+        .flatMap((point, i) => cutAtSectors(points[i], point, sectors))
+        .map(({ points: ends, inside }) => ({
+          type: 'Feature' as const,
+          geometry: { type: 'LineString' as const, coordinates: ends.map((p) => p.coord) },
+          properties: {
+            dashed: overlay.lineSegments[s].dashed,
+            inside,
+            elevation: ends.map((p) => feetToMapMeters(p.feet)),
+          },
+        })),
     ),
   );
 
-export const elevatedArrows = (overlay: Overlay, altitudes: OverlayAltitudes): FeatureCollection<LineString> =>
+export const elevatedArrows = (
+  overlay: Overlay,
+  altitudes: OverlayAltitudes,
+  sectors: SectorVolume[],
+): FeatureCollection<LineString> =>
   collection(
-    overlay.arrowFeatures.map((arrow, i) => ({
-      ...arrow,
-      properties: { height: feetToMapMeters(altitudes.arrows[i]) },
-    })),
+    overlay.arrowFeatures.map((arrow, i) => {
+      const feet = altitudes.arrows[i];
+      const tip = arrow.geometry.coordinates[1];
+      return {
+        ...arrow,
+        properties: { inside: isPointInside({ coord: tip, feet }, sectors), height: feetToMapMeters(feet) },
+      };
+    }),
   );
 
 export interface ElevatedFix {

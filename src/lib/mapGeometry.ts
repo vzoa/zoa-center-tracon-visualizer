@@ -215,9 +215,11 @@ export const continuousLon = (lon: number, previous: number): number => {
 // so a 2-point direct over hundreds of miles renders as a rhumb line. Returning
 // densely-sampled great-circle vertices makes it follow the actual sphere.
 // Antimeridian: longitudes are kept continuous past ±180°; Mapbox wraps them.
+/** The vertical position of a latitude on the map, where lines between vertices are straight. */
+export const mercatorY = (lat: number): number => Math.asinh(Math.tan((lat * Math.PI) / 180));
+
 /** The point at `fraction` of the way on the straight line that Mapbox draws between two vertices (Mercator). */
 export const pointBetween = (a: [number, number], b: [number, number], fraction: number): [number, number] => {
-  const mercatorY = (lat: number) => Math.asinh(Math.tan((lat * Math.PI) / 180));
   const y = mercatorY(a[1]) + (mercatorY(b[1]) - mercatorY(a[1])) * fraction;
   return [a[0] + (b[0] - a[0]) * fraction, (Math.atan(Math.sinh(y)) * 180) / Math.PI];
 };

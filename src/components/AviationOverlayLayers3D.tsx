@@ -3,6 +3,7 @@ import { Layer, Source, useMapContext } from 'solid-map-gl';
 import { SourceData } from '~/components/SourceData';
 import { ZOrderAnchor } from '~/components/ZOrderAnchor';
 import { OverlayAltitudes } from '~/lib/altitudeProfile';
+import { SectorPolygon } from '~/lib/altitudeView';
 import {
   elevatedArrows,
   ElevatedFix,
@@ -13,31 +14,61 @@ import {
 } from '~/lib/elevatedFeatures';
 import { FixFeature, lineSegmentsToFeatures } from '~/lib/mapGeometry';
 import { CASING_WIDTH, DASH_PATTERN, KIND_LINE_COLOR, LINE_WIDTH, Overlay } from '~/lib/overlay';
+import { SectorVolume, sectorVolumes } from '~/lib/sectorVolumes';
 
 interface AviationOverlayLayers3DProps {
   overlays: Overlay[];
   altitudes: Map<Overlay, OverlayAltitudes>;
   standaloneFixFeatures: FixFeature[];
+  /** The sectors on the map. */
+  sectors: SectorPolygon[];
 }
 
-const ANCHOR_LAYER_ID = 'aviation-3d-zorder-anchor';
-const ROUTE_ANCHOR_LAYER_ID = 'route-3d-zorder-anchor';
-const SHADOW_ANCHOR_LAYER_ID = 'shadow-3d-zorder-anchor';
+/**
+ * The raised lines are drawn twice. Sectors color everything that is drawn before them, also a line
+ * above them. After them, Mapbox draws only the parts of a line with no sector in front. So a line has
+ * the color of the sectors that it is in or behind, and its own color everywhere else.
+ *
+ * Mapbox moves raised lines a few pixels toward the camera, which is up to 2,500 ft at the default zoom.
+ * So just below the top of a sector they would come out in front. The second time, the parts inside the
+ * sectors are therefore left out (`OUTSIDE`).
+ */
+interface DrawPass {
+  /** For the layer ids. */
+  suffix: string;
+  /** The ids of the anchors that the layers insert below, from bottom to top. */
+  ground: string;
+  route: string;
+  procedure: string;
+}
+const BELOW_SECTORS: DrawPass = {
+  suffix: '',
+  ground: 'shadow-3d-zorder-anchor',
+  route: 'route-3d-zorder-anchor',
+  procedure: 'aviation-3d-zorder-anchor',
+};
+const ABOVE_SECTORS: DrawPass = {
+  suffix: '-front',
+  ground: 'post-3d-front-zorder-anchor',
+  route: 'route-3d-front-zorder-anchor',
+  procedure: 'aviation-3d-front-zorder-anchor',
+};
+const DRAW_PASSES = [BELOW_SECTORS, ABOVE_SECTORS];
+const OUTSIDE = ['!', ['get', 'inside']];
 
 /** For the shadows and posts: visible on light and dark maps. */
 const GROUND_REFERENCE_COLOR = '#888888';
 
-/**
- * Mount this below the sectors. The 3D lines insert below these anchors: sectors are
- * see-through only for what is drawn before them, and hide a line inside them that is drawn later.
- */
-export const AviationZOrderAnchors3D: Component = () => (
+const DrawPassAnchors: Component<{ pass: DrawPass }> = (props) => (
   <>
-    <ZOrderAnchor id={SHADOW_ANCHOR_LAYER_ID} />
-    <ZOrderAnchor id={ROUTE_ANCHOR_LAYER_ID} />
-    <ZOrderAnchor id={ANCHOR_LAYER_ID} />
+    <ZOrderAnchor id={props.pass.ground} />
+    <ZOrderAnchor id={props.pass.route} />
+    <ZOrderAnchor id={props.pass.procedure} />
   </>
 );
+
+/** Mount this below the sectors, and `AviationOverlayLayers3D` above them. */
+export const AviationZOrderAnchors3D: Component = () => <DrawPassAnchors pass={BELOW_SECTORS} />;
 
 /** `line-z-offset` can only read feature properties when the reference is `sea`. */
 const elevatedLayout = (height: unknown[]) => ({ 'line-elevation-reference': 'sea', 'line-z-offset': height });
@@ -72,14 +103,17 @@ export const AviationOverlayLayers3D: Component<AviationOverlayLayers3DProps> = 
     ]);
   });
 
+  const sectors = createMemo(() => sectorVolumes(props.sectors));
+
   return (
     <>
       <FlatMapProjection />
+      <DrawPassAnchors pass={ABOVE_SECTORS} />
       <Shadows3D overlays={props.overlays} />
       <For each={props.overlays}>
         {(overlay) => (
           <Show when={props.altitudes.get(overlay)}>
-            {(altitudes) => <OverlayLines3D overlay={overlay} altitudes={altitudes()} />}
+            {(altitudes) => <OverlayLines3D overlay={overlay} altitudes={altitudes()} sectors={sectors()} />}
           </Show>
         )}
       </For>
@@ -111,7 +145,7 @@ const Shadows3D: Component<{ overlays: Overlay[] }> = (props) => {
     <Source id="shadow-3d-source" source={{ type: 'geojson', data: untrack(shadows) }}>
       <Layer
         id="shadow-3d"
-        beforeId={SHADOW_ANCHOR_LAYER_ID}
+        beforeId={BELOW_SECTORS.ground}
         style={{
           type: 'line',
           layout: FLAT,
@@ -123,13 +157,15 @@ const Shadows3D: Component<{ overlays: Overlay[] }> = (props) => {
   );
 };
 
-const OverlayLines3D: Component<{ overlay: Overlay; altitudes: OverlayAltitudes }> = (props) => {
+const OverlayLines3D: Component<{ overlay: Overlay; altitudes: OverlayAltitudes; sectors: SectorVolume[] }> = (
+  props,
+) => {
   // An overlay never changes, only its altitudes do.
   const overlay = untrack(() => props.overlay);
   const { id, kind } = overlay;
-  const beforeId = kind === 'route' ? ROUTE_ANCHOR_LAYER_ID : ANCHOR_LAYER_ID;
-  const lines = createMemo(() => elevatedLines(overlay, props.altitudes));
-  const arrows = createMemo(() => elevatedArrows(overlay, props.altitudes));
+  const beforeId = (pass: DrawPass) => (kind === 'route' ? pass.route : pass.procedure);
+  const lines = createMemo(() => elevatedLines(overlay, props.altitudes, props.sectors));
+  const arrows = createMemo(() => elevatedArrows(overlay, props.altitudes, props.sectors));
   const strokes = tubeStrokes(overlay.color ?? KIND_LINE_COLOR[kind]);
   const dashes = [false, true].filter((dashed) => overlay.lineSegments.some((s) => s.dashed === dashed));
 
@@ -141,20 +177,24 @@ const OverlayLines3D: Component<{ overlay: Overlay; altitudes: OverlayAltitudes 
           id={`${kind}-line-3d-source-${id}`}
           source={{ type: 'geojson', data: untrack(lines), lineMetrics: true, tolerance: 0 }}
         >
-          <For each={strokes}>
-            {({ name, layout, paint }) => (
-              <For each={dashes}>
-                {(dashed) => (
-                  <Layer
-                    id={`${kind}-line-${name}${dashed ? '-dash' : ''}-${id}`}
-                    beforeId={beforeId}
-                    style={{
-                      type: 'line',
-                      filter: ['==', ['get', 'dashed'], dashed],
-                      layout: { ...LINE_LAYOUT, ...layout },
-                      paint: dashed ? { ...paint, 'line-dasharray': DASH_PATTERN } : paint,
-                    }}
-                  />
+          <For each={DRAW_PASSES}>
+            {(pass) => (
+              <For each={strokes}>
+                {({ name, layout, paint }) => (
+                  <For each={dashes}>
+                    {(dashed) => (
+                      <Layer
+                        id={`${kind}-line-${name}${dashed ? '-dash' : ''}${pass.suffix}-${id}`}
+                        beforeId={beforeId(pass)}
+                        style={{
+                          type: 'line',
+                          filter: ['all', ['==', ['get', 'dashed'], dashed], pass === ABOVE_SECTORS ? OUTSIDE : true],
+                          layout: { ...LINE_LAYOUT, ...layout },
+                          paint: dashed ? { ...paint, 'line-dasharray': DASH_PATTERN } : paint,
+                        }}
+                      />
+                    )}
+                  </For>
                 )}
               </For>
             )}
@@ -164,13 +204,22 @@ const OverlayLines3D: Component<{ overlay: Overlay; altitudes: OverlayAltitudes 
       </Show>
       <Show when={overlay.arrowFeatures.length > 0}>
         <Source id={`${kind}-arrow-3d-source-${id}`} source={{ type: 'geojson', data: untrack(arrows) }}>
-          <For each={strokes}>
-            {({ name, layout, paint }) => (
-              <Layer
-                id={`${kind}-arrow-${name}-${id}`}
-                beforeId={beforeId}
-                style={{ type: 'line', layout: { ...ARROW_LAYOUT, ...layout }, paint }}
-              />
+          <For each={DRAW_PASSES}>
+            {(pass) => (
+              <For each={strokes}>
+                {({ name, layout, paint }) => (
+                  <Layer
+                    id={`${kind}-arrow-${name}${pass.suffix}-${id}`}
+                    beforeId={beforeId(pass)}
+                    style={{
+                      type: 'line',
+                      filter: pass === ABOVE_SECTORS ? OUTSIDE : true,
+                      layout: { ...ARROW_LAYOUT, ...layout },
+                      paint,
+                    }}
+                  />
+                )}
+              </For>
             )}
           </For>
           <SourceData data={arrows()} />
@@ -210,15 +259,19 @@ const Fixes3D: Component<{ fixes: ElevatedFix[] }> = (props) => {
         id="fix-posts-3d-source"
         source={{ type: 'geojson', data: untrack(posts), lineMetrics: true, tolerance: 0 }}
       >
-        <Layer
-          id="fix-posts-3d"
-          beforeId={SHADOW_ANCHOR_LAYER_ID}
-          style={{
-            type: 'line',
-            layout: LINE_LAYOUT,
-            paint: { 'line-color': GROUND_REFERENCE_COLOR, 'line-width': 1.5 },
-          }}
-        />
+        <For each={DRAW_PASSES}>
+          {(pass) => (
+            <Layer
+              id={`fix-posts-3d${pass.suffix}`}
+              beforeId={pass.ground}
+              style={{
+                type: 'line',
+                layout: LINE_LAYOUT,
+                paint: { 'line-color': GROUND_REFERENCE_COLOR, 'line-width': 1.5 },
+              }}
+            />
+          )}
+        </For>
         <SourceData data={posts()} />
       </Source>
       <Source id="fix-points-3d-source" source={{ type: 'geojson', data: untrack(points) }}>

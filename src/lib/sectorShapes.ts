@@ -1,6 +1,6 @@
 import { Accessor, createEffect, createMemo, createResource, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { AltitudeView, buildCenterMap, CenterMap, isCenterView, SectorPolygon } from '~/lib/altitudeView';
-import { loadCenterPolygons } from '~/lib/sectorPolygons';
+import { loadCenterPolygons, loadTraconPolygons, TraconPolygon } from '~/lib/sectorPolygons';
 import { AppDisplayState } from '~/lib/types';
 
 export const samePolygons = (a: SectorPolygon[], b: SectorPolygon[]) =>
@@ -37,6 +37,56 @@ export function createShapes<T>(wanted: Accessor<boolean>, load: () => Promise<T
   return () => (shapes.state === 'ready' ? shapes() : undefined);
 }
 
+/** The polygons of the checked center sectors. A combined sector shows when its parent is checked. */
+const displayedCenterPolygons = (
+  polygons: SectorPolygon[],
+  store: AppDisplayState,
+  owners: ReadonlyMap<string, string>,
+): SectorPolygon[] => {
+  const displayed = new Set(
+    store.centerDisplayStates.flatMap((a) => a.sectors.filter((s) => s.isDisplayed).map((s) => s.name)),
+  );
+  return polygons.filter((p) => displayed.has(owners.get(p.sector) ?? p.sector));
+};
+
+/** The same for TRACON. A polygon shows in its own area's selected config, whichever area its parent is in. */
+export const displayedTraconPolygons = (
+  polygons: TraconPolygon[],
+  store: AppDisplayState,
+  owners: ReadonlyMap<string, string>,
+): TraconPolygon[] => {
+  const displayed = new Set<string>(
+    store.areaDisplayStates.flatMap((a) => a.sectors.filter((s) => s.isDisplayed).map((s) => s.name)),
+  );
+  const configs = new Map(store.areaDisplayStates.map((a) => [a.name, a.selectedConfig]));
+  return polygons.filter((p) => {
+    const config = configs.get(p.area);
+    return config !== undefined && p.configs.includes(config) && displayed.has(owners.get(p.sector) ?? p.sector);
+  });
+};
+
+/** The polygons of all checked sectors while `wanted`. Empty until the sector shapes are loaded. */
+export function createDisplayedPolygons(
+  wanted: Accessor<boolean>,
+  store: AppDisplayState,
+  centerOwners: Accessor<ReadonlyMap<string, string>>,
+  traconOwners: Accessor<ReadonlyMap<string, string>>,
+): Accessor<SectorPolygon[]> {
+  const center = createShapes(wanted, loadCenterPolygons);
+  const tracon = createShapes(wanted, loadTraconPolygons);
+  return createMemo<SectorPolygon[]>(
+    () =>
+      wanted()
+        ? [
+            ...displayedCenterPolygons(center() ?? [], store, centerOwners()),
+            ...displayedTraconPolygons(tracon() ?? [], store, traconOwners()),
+          ]
+        : [],
+    [],
+    { equals: samePolygons },
+  );
+}
+
 /**
  * The center Low or High map of the checked sectors, for the polygon layers and the labels.
  * Undefined in the other views and until the sector shapes are loaded.
@@ -48,15 +98,8 @@ export function createCenterMap(
 ): Accessor<CenterMap | undefined> {
   const shapes = createShapes(() => isCenterView(view()), loadCenterPolygons);
 
-  // A combined sector shows when its parent is checked.
   const displayedPolygons = createMemo<SectorPolygon[]>(
-    () => {
-      if (!isCenterView(view())) return [];
-      const displayed = new Set(
-        store.centerDisplayStates.flatMap((a) => a.sectors.filter((s) => s.isDisplayed).map((s) => s.name)),
-      );
-      return (shapes() ?? []).filter((p) => displayed.has(owners().get(p.sector) ?? p.sector));
-    },
+    () => (isCenterView(view()) ? displayedCenterPolygons(shapes() ?? [], store, owners()) : []),
     [],
     { equals: samePolygons },
   );

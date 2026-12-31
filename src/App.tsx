@@ -56,7 +56,7 @@ import { ShareButton } from '~/components/ShareButton';
 import { SectorCombinePanel } from '~/components/SectorCombinePanel';
 import { AltitudeViewLabels } from '~/components/AltitudeViewLabels';
 import { AltitudeView, LabelledView } from '~/lib/altitudeView';
-import { createCenterMap } from '~/lib/sectorShapes';
+import { createCenterMap, createDisplayedPolygons } from '~/lib/sectorShapes';
 import {
   buildOwnerMap,
   CENTER_SECTOR_NAMES,
@@ -446,6 +446,7 @@ const App: Component = () => {
       ? buildOverlayAltitudes(routesByBuild(), displayedProcedures(), cruiseOf, settings.route.cruiseAltitude)
       : new Map(),
   );
+  const sectorsIn3D = createDisplayedPolygons(() => is3D() && overlays().length > 0, allStore, centerOwners, traconOwners);
 
   const handleProcedureToggle = (procedure: Procedure, isDisplayed: boolean) => {
     const key = procedureKey(procedure);
@@ -1115,6 +1116,7 @@ const App: Component = () => {
                 <AviationOverlayLayers3D
                   overlays={overlays()}
                   altitudes={overlayAltitudes()}
+                  sectors={sectorsIn3D()}
                   standaloneFixFeatures={standaloneFixFeatures()}
                 />
               </Show>
