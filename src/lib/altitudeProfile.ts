@@ -276,6 +276,7 @@ interface SequenceItem extends Flight {
   /** Per vertex, its position when this is where the other sequences join. */
   joins: (string | null)[];
   part: SequencePart;
+  startsAtRunway: boolean;
 }
 
 const sequenceItem = (procedure: Procedure, overlay: Overlay, sequence: Sequence, flight: Flight): SequenceItem => {
@@ -298,6 +299,7 @@ const sequenceItem = (procedure: Procedure, overlay: Overlay, sequence: Sequence
       return pass === i ? key : null;
     }),
     part: partOf(procedure, sequence),
+    startsAtRunway: Boolean(sequence.runwayOrigin),
   };
 };
 
@@ -309,7 +311,7 @@ interface Join {
 
 const sequenceProfile = (
   { kind, elevation = 0, airportPosition }: Procedure,
-  { vertices, distances, levelOff }: SequenceItem,
+  { vertices, distances, levelOff, startsAtRunway }: SequenceItem,
   allowed: AltitudeLimits[],
 ): Profile => {
   const restrictions = allowed.flatMap(({ min, max }, i): Restriction[] =>
@@ -317,19 +319,28 @@ const sequenceProfile = (
   );
 
   if (kind === 'app') {
+    // Exact altitudes, or only a highest one where sequences meet at a fix without a published altitude.
     return restrictions.length > 0
-      ? restrictions.map(({ at, lowest }) => ({ at, feet: lowest }))
+      ? restrictions.map(({ at, lowest, highest }) => ({ at, feet: Number.isFinite(lowest) ? lowest : highest }))
       : [{ at: 0, feet: elevation }];
   }
-  if (kind === 'sid') return profileFromAirport({ at: 0, feet: elevation }, restrictions, levelOff, CLIMB_FT_PER_NM);
+
+  const nmFromAirport = (vertex: LineVertex | undefined): number | null => {
+    if (!vertex || !airportPosition) return null;
+    const [lon, lat] = vertex.coord;
+    return distanceBetween(lat, lon, airportPosition.latitude, airportPosition.longitude);
+  };
+  if (kind === 'sid') {
+    // Without a runway, the line starts further out, after vectors (NUEVO9 at KOAK: 33 NM).
+    const flown = startsAtRunway ? 0 : (nmFromAirport(vertices[0]) ?? 0);
+    return profileFromAirport({ at: -flown, feet: elevation }, restrictions, levelOff, CLIMB_FT_PER_NM);
+  }
 
   // From the end of the STAR back, with the airport as the start. Without its position, the end is as
   // high as the restrictions allow.
   const length = distances[distances.length - 1] ?? 0;
-  const [lon, lat] = vertices[vertices.length - 1]?.coord ?? [0, 0];
-  const nmToAirport = airportPosition
-    ? Math.max(MIN_NM_AFTER_STAR, distanceBetween(lat, lon, airportPosition.latitude, airportPosition.longitude))
-    : levelOff / DESCENT_FT_PER_NM;
+  const direct = nmFromAirport(vertices[vertices.length - 1]);
+  const nmToAirport = direct === null ? levelOff / DESCENT_FT_PER_NM : Math.max(MIN_NM_AFTER_STAR, direct);
   const fromEnd = restrictions.map((r) => ({ ...r, at: length - r.at })).reverse();
   return profileFromAirport({ at: -nmToAirport, feet: elevation }, fromEnd, levelOff, DESCENT_FT_PER_NM)
     .map((p) => ({ at: length - p.at, feet: p.feet }))
@@ -552,6 +563,10 @@ const routeAltitudes = (
   return toOverlayAltitudes(overlay, feet, profile);
 };
 
+/** Without a route, nothing is filed. So the default cruise altitude doesn't lower published altitudes. */
+const cruiseWithoutRoute = (procedure: Procedure, defaultCruise: number): number =>
+  Math.max(defaultCruise, ...buildProcedureOverlays(procedure).flatMap(verticesOf).map((v) => v.altitude?.min ?? 0));
+
 /**
  * The altitudes of everything on the map. `routes` in the order they were built: a sequence that
  * several routes use is drawn once, with the cruise altitude of the last one.
@@ -582,7 +597,7 @@ export const buildOverlayAltitudes = (
 
   const altitudes = new Map<Overlay, OverlayAltitudes>();
   for (const procedure of all) {
-    const cruise = cruiseByProcedure.get(procedureKey(procedure)) ?? defaultCruise;
+    const cruise = cruiseByProcedure.get(procedureKey(procedure)) ?? cruiseWithoutRoute(procedure, defaultCruise);
     const flights = buildProcedureOverlays(procedure).map(
       (o) => flightByOverlay.get(o.id) ?? { cruise, levelOff: cruise },
     );

@@ -83,17 +83,17 @@ export const RouteListItem: Component<RouteListItemProps> = (props) => {
           <div class="text-slate-200 font-mono text-xs wrap-break-word">{text()}</div>
           <Show when={route().segments.length > 0}>
             <div class="text-slate-400 text-xs">{distanceLabel(route())}</div>
-            <div class="flex items-center space-x-1.5 text-slate-400 text-xs" title="Empty the field for the default in Settings">
-              <span>Cruise in 3D</span>
-              <CruiseAltitudeInput
-                value={props.cruise}
-                onChange={props.onCruiseChange}
-                label="Cruise altitude in feet"
-                class="w-16 bg-slate-800 text-white border-slate-600 font-mono"
-              />
-              <span>ft</span>
-            </div>
           </Show>
+          <div class="flex items-center space-x-1.5 text-slate-400 text-xs" title="Empty the field for the default in Settings">
+            <span>Cruise in 3D</span>
+            <CruiseAltitudeInput
+              value={props.cruise}
+              onChange={props.onCruiseChange}
+              label="Cruise altitude in feet"
+              class="w-16 bg-slate-800 text-white border-slate-600 font-mono"
+            />
+            <span>ft</span>
+          </div>
           <Show when={problemCount() > 0}>
             <RouteProblems errors={route().errors} />
           </Show>

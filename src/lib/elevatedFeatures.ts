@@ -1,17 +1,15 @@
-import type { Feature, FeatureCollection, LineString, Point, Polygon } from 'geojson';
+import type { Feature, FeatureCollection, LineString, Point } from 'geojson';
 import { feetToMapMeters } from '~/lib/altitude';
 import { OverlayAltitudes } from '~/lib/altitudeProfile';
-import { destinationPoint, fixFeatureKey, FixFeature } from '~/lib/mapGeometry';
+import { fixFeatureKey, FixFeature } from '~/lib/mapGeometry';
 import { Overlay, pickBetterFix } from '~/lib/overlay';
 
 /** GeoJSON for the 3D map. Heights are in map meters (`feetToMapMeters`). */
 
-const MARKER_RADIUS_NM = 0.25;
-const MARKER_SIDES = 16;
-/** Markers reach this far above and below their altitude. */
-const MARKER_HALF_HEIGHT_FT = 250;
+/** Fixes at the same place are marked once when their altitudes are closer than this. */
+const SAME_ALTITUDE_FT = 500;
 
-const collection = <G extends LineString | Point | Polygon>(features: Feature<G>[]): FeatureCollection<G> => ({
+const collection = <G extends LineString | Point>(features: Feature<G>[]): FeatureCollection<G> => ({
   type: 'FeatureCollection',
   features,
 });
@@ -49,7 +47,7 @@ export interface ElevatedFix {
 
 /**
  * The fixes to mark. Lines can pass a fix at different altitudes, and then it is marked on each of
- * them. Markers that would overlap are merged, with the richest label.
+ * them. Dots that would overlap are merged, with the richest label.
  */
 export const uniqueElevatedFixes = (fixes: ElevatedFix[]): ElevatedFix[] => {
   const byKey = new Map<string, ElevatedFix[]>();
@@ -58,28 +56,21 @@ export const uniqueElevatedFixes = (fixes: ElevatedFix[]): ElevatedFix[] => {
     const key = fixFeatureKey(fix.feature);
     const marked = byKey.get(key) ?? [];
     byKey.set(key, marked);
-    const same = marked.find((m) => Math.abs(m.feet - fix.feet) < 2 * MARKER_HALF_HEIGHT_FT);
+    const same = marked.find((m) => Math.abs(m.feet - fix.feet) < SAME_ALTITUDE_FT);
     if (same) same.feature = pickBetterFix(same.feature, fix.feature);
     else marked.push({ ...fix });
   }
   return [...byKey.values()].flat();
 };
 
-export const elevatedLabels = (fixes: ElevatedFix[]): FeatureCollection<Point> =>
+/** For the dots and labels. */
+export const elevatedPoints = (fixes: ElevatedFix[]): FeatureCollection<Point> =>
   collection(
     fixes.map(({ feature, feet }) => ({
       ...feature,
       properties: { text: feature.properties.text, height: feetToMapMeters(feet) },
     })),
   );
-
-const circleAround = ([lon, lat]: [number, number]): [number, number][] => {
-  const ring = Array.from({ length: MARKER_SIDES }, (_, i): [number, number] => {
-    const p = destinationPoint(lat, lon, (i * 360) / MARKER_SIDES, MARKER_RADIUS_NM);
-    return [p.longitude, p.latitude];
-  });
-  return [...ring, ring[0]];
-};
 
 /** Length of the lines that posts are made of (degrees). Shorter ones can disappear at zoom 5. */
 const POST_LENGTH_DEG = 0.0014;
@@ -111,17 +102,4 @@ export const fixPosts = (fixes: ElevatedFix[]): FeatureCollection<LineString> =>
           properties: { elevation: [0, feetToMapMeters(feet)] },
         }));
       }),
-  );
-
-/** Flat cylinders, because circle layers can't be raised. */
-export const elevatedMarkers = (fixes: ElevatedFix[]): FeatureCollection<Polygon> =>
-  collection(
-    fixes.map(({ feature, feet }) => ({
-      type: 'Feature' as const,
-      geometry: { type: 'Polygon' as const, coordinates: [circleAround(feature.geometry.coordinates)] },
-      properties: {
-        base: feetToMapMeters(feet - MARKER_HALF_HEIGHT_FT),
-        top: feetToMapMeters(feet + MARKER_HALF_HEIGHT_FT),
-      },
-    })),
   );

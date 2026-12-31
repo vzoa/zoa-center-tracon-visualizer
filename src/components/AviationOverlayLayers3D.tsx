@@ -6,9 +6,8 @@ import { OverlayAltitudes } from '~/lib/altitudeProfile';
 import {
   elevatedArrows,
   ElevatedFix,
-  elevatedLabels,
   elevatedLines,
-  elevatedMarkers,
+  elevatedPoints,
   fixPosts,
   uniqueElevatedFixes,
 } from '~/lib/elevatedFeatures';
@@ -29,7 +28,7 @@ const SHADOW_ANCHOR_LAYER_ID = 'shadow-3d-zorder-anchor';
 const GROUND_REFERENCE_COLOR = '#888888';
 
 /**
- * Mount this below the sectors. The 3D lines and fix markers insert below these anchors: sectors are
+ * Mount this below the sectors. The 3D lines insert below these anchors: sectors are
  * see-through only for what is drawn before them, and hide a line inside them that is drawn later.
  */
 export const AviationZOrderAnchors3D: Component = () => (
@@ -85,7 +84,7 @@ export const AviationOverlayLayers3D: Component<AviationOverlayLayers3DProps> = 
         )}
       </For>
       <Show when={fixes().length > 0}>
-        <FixMarkers3D fixes={fixes()} />
+        <Fixes3D fixes={fixes()} />
       </Show>
     </>
   );
@@ -134,12 +133,13 @@ const OverlayLines3D: Component<{ overlay: Overlay; altitudes: OverlayAltitudes 
   const strokes = tubeStrokes(overlay.color ?? KIND_LINE_COLOR[kind]);
   const dashes = [false, true].filter((dashed) => overlay.lineSegments.some((s) => s.dashed === dashed));
 
+  // Without a tolerance of 0, Mapbox drops short lines when zoomed out: the pieces of curved legs, and the posts.
   return (
     <>
       <Show when={overlay.lineSegments.length > 0}>
         <Source
           id={`${kind}-line-3d-source-${id}`}
-          source={{ type: 'geojson', data: untrack(lines), lineMetrics: true }}
+          source={{ type: 'geojson', data: untrack(lines), lineMetrics: true, tolerance: 0 }}
         >
           <For each={strokes}>
             {({ name, layout, paint }) => (
@@ -180,14 +180,32 @@ const OverlayLines3D: Component<{ overlay: Overlay; altitudes: OverlayAltitudes 
   );
 };
 
-const FixMarkers3D: Component<{ fixes: ElevatedFix[] }> = (props) => {
-  const markers = createMemo(() => elevatedMarkers(props.fixes));
-  const labels = createMemo(() => elevatedLabels(props.fixes));
+const DOT_IMAGE_ID = 'fix-dot-3d';
+const DOT_RADIUS = 4;
+
+/**
+ * A dot like the circles in 2D. Circle layers can't be raised, but icons can. As a distance field (`sdf`),
+ * so that its color can change: 0.75 at the edge, and 1/8 less for each pixel further out.
+ */
+const dotImage = () => {
+  const size = 4 * DOT_RADIUS;
+  const data = new Uint8Array(4 * size * size).fill(255);
+  for (let i = 0; i < size * size; i++) {
+    const fromCenter = Math.hypot((i % size) + 0.5 - size / 2, Math.floor(i / size) + 0.5 - size / 2);
+    data[4 * i + 3] = 255 * Math.min(1, Math.max(0, 0.75 + (DOT_RADIUS - fromCenter) / 8));
+  }
+  return { width: size, height: size, data };
+};
+
+const Fixes3D: Component<{ fixes: ElevatedFix[] }> = (props) => {
+  const [ctx] = useMapContext();
+  // A new map style doesn't have it.
+  if (!ctx.map.hasImage(DOT_IMAGE_ID)) ctx.map.addImage(DOT_IMAGE_ID, dotImage(), { sdf: true });
+  const points = createMemo(() => elevatedPoints(props.fixes));
   const posts = createMemo(() => fixPosts(props.fixes));
 
   return (
     <>
-      {/* Without a tolerance of 0, Mapbox drops lines this short. */}
       <Source
         id="fix-posts-3d-source"
         source={{ type: 'geojson', data: untrack(posts), lineMetrics: true, tolerance: 0 }}
@@ -203,28 +221,14 @@ const FixMarkers3D: Component<{ fixes: ElevatedFix[] }> = (props) => {
         />
         <SourceData data={posts()} />
       </Source>
-      <Source id="fix-markers-3d-source" source={{ type: 'geojson', data: untrack(markers) }}>
-        <Layer
-          id="fix-markers-3d"
-          beforeId={ANCHOR_LAYER_ID}
-          style={{
-            type: 'fill-extrusion',
-            paint: {
-              'fill-extrusion-color': '#000000',
-              'fill-extrusion-base': ['get', 'base'],
-              'fill-extrusion-height': ['get', 'top'],
-              'fill-extrusion-opacity': 0.9,
-            },
-          }}
-        />
-        <SourceData data={markers()} />
-      </Source>
-      <Source id="fix-labels-3d-source" source={{ type: 'geojson', data: untrack(labels) }}>
+      <Source id="fix-points-3d-source" source={{ type: 'geojson', data: untrack(points) }}>
         <Layer
           id="fix-3d-text-layer"
           style={{
             type: 'symbol',
             layout: {
+              'icon-image': DOT_IMAGE_ID,
+              'icon-allow-overlap': true,
               'text-field': ['get', 'text'],
               'text-rotation-alignment': 'auto',
               'text-allow-overlap': true,
@@ -232,10 +236,16 @@ const FixMarkers3D: Component<{ fixes: ElevatedFix[] }> = (props) => {
               'text-size': 12,
               'text-offset': [0, 0.5],
             },
-            paint: { 'text-color': '#000000', 'symbol-z-offset': ['get', 'height'] },
+            paint: {
+              'icon-color': '#000000',
+              'icon-halo-color': '#ffffff',
+              'icon-halo-width': 1,
+              'text-color': '#000000',
+              'symbol-z-offset': ['get', 'height'],
+            },
           }}
         />
-        <SourceData data={labels()} />
+        <SourceData data={points()} />
       </Source>
     </>
   );
