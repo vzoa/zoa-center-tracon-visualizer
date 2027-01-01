@@ -16,6 +16,7 @@ This application combines the Oakland Center (ZOA) and TRACON airspace visualize
 - Interactive map visualization using Mapbox GL
 - Airspace sector display with customizable colors
 - Configuration switching for different flow states (SFOW/SFOE, airport configs)
+- Side view - a vertical slice through the checked sectors at any point and angle
 - Shareable URLs - copy a link that restores your current sector and configuration state
 - Embeddable maps - a link that shows only a labelled Low, High or TRACON map, for use on a website
 - Persistent state saved to browser localStorage
@@ -54,6 +55,26 @@ This creates a production-ready build in the `dist` directory.
 ```bash
 pnpm run serve
 ```
+
+## Side view
+
+1. Check the sectors to show, then click **Side view** at the top right of the map.
+2. Click a point on the map. The panel below the map shows the sectors along the line through that point. L and R mark the same ends on the map and in the panel.
+3. Move the slice:
+
+| Control | Effect |
+|---|---|
+| W / S or up / down arrow | Move the slice forward / back |
+| A / D or left / right arrow | Move the point left / right along the slice |
+| Q / E | Rotate left / right around the point |
+| Drag in the panel | Move the point along the slice |
+| Shift + drag in the panel | Rotate around the point |
+| Scroll in the panel | Zoom the distance |
+| Click the map, or drag the point | Move the point |
+| Drag L or R on the map | Rotate around the point |
+| Esc | Close the side view |
+
+Center sectors start at the top of the TRACON airspace below them, also where the TRACON sector isn't checked.
 
 ## Embedding a map
 

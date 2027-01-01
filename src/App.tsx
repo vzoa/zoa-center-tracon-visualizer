@@ -1,5 +1,17 @@
 import { makePersisted } from '@solid-primitives/storage';
-import { Accessor, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
+import {
+  Accessor,
+  Component,
+  createEffect,
+  createMemo,
+  createSignal,
+  DEV,
+  For,
+  onCleanup,
+  Setter,
+  Show,
+  untrack,
+} from 'solid-js';
 import { BEARING_3D_OFFSET, DEFAULT_CRUISE_ALTITUDE, DEFAULT_SETTINGS, PITCH_3D } from '~/lib/defaults';
 import { Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui-core';
 import { MapStyleSelector } from '~/components/MapStyleSelector';
@@ -31,6 +43,9 @@ import { Checkbox } from '~/components/ui-core/Checkbox';
 import { Footer } from '~/components/Footer';
 import { MapReset, sameAngles } from '~/components/MapReset';
 import { SegmentedToggleButton } from '~/components/SegmentedToggleButton';
+import { SideViewLine } from '~/components/SideViewLine';
+import { SideViewPanel } from '~/components/SideViewPanel';
+import { useSideView } from '~/lib/useSideView';
 
 // Mapbox
 import MapGL, { Viewport } from 'solid-map-gl';
@@ -368,6 +383,40 @@ const App: Component = () => {
     moveCamera({ bearing: cameraAngles().bearing });
   };
 
+  const sideView = useSideView({
+    store: allStore,
+    centerOwners,
+    traconOwners,
+    owners: sectorOwners,
+    map: () => map,
+    centerMapOn: ({ lat, lon }) => moveCamera({ center: [lon, lat] }),
+  });
+
+  const sectorColors = createMemo(
+    () =>
+      new Map<string, string>(
+        [...allStore.centerDisplayStates, ...allStore.areaDisplayStates]
+          .flatMap((a) => a.sectors)
+          .map((s) => [s.name, s.color]),
+      ),
+  );
+
+  /** Whether the last press closed a menu. The click that it starts isn't meant for the map. */
+  let hasClosedMenu = false;
+  const handlePress = () => {
+    hasClosedMenu = openMenu() !== null || document.querySelector('[role=listbox]') !== null;
+  };
+  // In the capture phase, to come before the menus close.
+  window.addEventListener('pointerdown', handlePress, true);
+  onCleanup(() => window.removeEventListener('pointerdown', handlePress, true));
+
+  const handleMapClick = (evt: MapMouseEvent) => {
+    // The markers of the side view are on the map too.
+    const isOnMarker = (evt.originalEvent.target as Element).closest('.mapboxgl-marker') !== null;
+    if (!sideView.isOpen() || isOnMarker || hasClosedMenu) return;
+    sideView.placeAt({ lat: evt.lngLat.lat, lon: evt.lngLat.lng });
+  };
+
   const altitudeHover = (evt: MapMouseEvent) => {
     // 3D stacks extrusions; the labelled views already label every polygon.
     if (is3D() || altitudeView() !== 'all') {
@@ -411,7 +460,7 @@ const App: Component = () => {
   };
 
   createEffect(() => {
-    if (popup.vis) setCursor('crosshair');
+    if (popup.vis || (sideView.isOpen() && !sideView.cut())) setCursor('crosshair');
     else setCursor('grab');
   });
 
@@ -1016,7 +1065,7 @@ const App: Component = () => {
             />
           </TopMenuBar>
         </Show>
-        <div class="grow relative">
+        <div class={cn('grow relative', { 'basis-0 min-h-40': sideView.isOpen() })}>
           <InfoPopup popupState={popup} settings={settings} owners={sectorOwners} clearLeftPanel={combinePanelOpen()} />
 
           <Show when={altitudeView() !== 'all'}>
@@ -1068,6 +1117,20 @@ const App: Component = () => {
                 value={is3D() ? '3d' : '2d'}
                 onChange={setViewMode}
               />
+              <button
+                type="button"
+                aria-pressed={sideView.isOpen()}
+                title={
+                  sideView.isOpen() ? 'Close the side view' : 'Side view: cut through the checked sectors at a point'
+                }
+                class={cn(
+                  'border border-gray-400 rounded px-2 py-1 text-sm font-bold select-none transition cursor-pointer',
+                  sideView.isOpen() ? 'bg-gray-700 text-white' : 'bg-white/50 text-gray-700 hover:bg-gray-300/50',
+                )}
+                onClick={() => (sideView.isOpen() ? sideView.close() : sideView.open())}
+              >
+                Side view
+              </button>
             </div>
           </Show>
 
@@ -1082,6 +1145,7 @@ const App: Component = () => {
             class="h-full w-full"
             debug={!!DEV}
             onMouseMove={altitudeHover}
+            onClick={handleMapClick}
             cursorStyle={cursor()}
           >
             <MapStyleSwitch initialUrl={initialStyleUrl} styleUrl={mapStyle().value}>
@@ -1128,9 +1192,33 @@ const App: Component = () => {
                 isDark={mapStyle().label === 'World Dark'}
                 fitWithBearing={embedView ? northBearing() : undefined}
               />
+              <Show when={sideView.cut()}>
+                {(cut) => (
+                  <SideViewLine
+                    cut={cut()}
+                    widthNm={sideView.widthNm()}
+                    hoverNm={sideView.hoverNm()}
+                    onChange={sideView.setCut}
+                  />
+                )}
+              </Show>
             </MapStyleSwitch>
           </MapGL>
         </div>
+        <Show when={sideView.isOpen()}>
+          <SideViewPanel
+            view={sideView}
+            colorOf={(sector) => sectorColors().get(sector) ?? '#808080'}
+            north={
+              northReference() === 'magnetic'
+                ? { variation: MAGNETIC_VARIATION_DEG, label: 'Mag N' }
+                : { variation: 0, label: 'True N' }
+            }
+            isDark={mapStyle().label === 'World Dark'}
+            // `altitudeHover` only runs over the map, so the last popup would cover the side view.
+            onPointerEnter={() => setPopup('vis', false)}
+          />
+        </Show>
       </div>
     </div>
   );
