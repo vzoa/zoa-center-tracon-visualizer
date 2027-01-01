@@ -67,7 +67,7 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
           sections.push({
             id: airport,
             isExpanded: true,
-            variationFailed: failed.includes('info'),
+            infoFailed: failed.includes('info'),
             runwaysFailed:
               failed.includes('app') && sids.some((p) => p.sequences.some((s) => isRunwayTransition(s.transition))),
             subsections: {
@@ -201,10 +201,11 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
               </div>
               <Show when={section.isExpanded}>
                 <div class="mt-3 space-y-2 pl-4">
-                  <Show when={section.variationFailed}>
+                  <Show when={section.infoFailed}>
                     <p class="text-red-400 text-xs">
-                      Could not load the magnetic variation, so headings and curved legs are drawn in the wrong
-                      direction. Remove the airport and add it again to retry.
+                      Could not load the magnetic variation and the elevation, so headings and curved legs are
+                      drawn in the wrong direction. In 3D, SIDs start at 0 ft, and STARs without altitudes stay at
+                      cruise. Remove the airport and add it again to retry.
                     </p>
                   </Show>
                   <Show when={section.runwaysFailed}>

@@ -2,7 +2,14 @@ import { Component, createMemo, For, Show, untrack } from 'solid-js';
 import { Layer, Source } from 'solid-map-gl';
 import type { FeatureCollection } from 'geojson';
 import { fixFeatureKey, FixFeature, lineSegmentsToFeatures } from '~/lib/mapGeometry';
-import { aggregateOverlayFixFeatures, Overlay, OverlayKind } from '~/lib/overlay';
+import {
+  aggregateOverlayFixFeatures,
+  CASING_WIDTH,
+  DASH_PATTERN,
+  KIND_LINE_COLOR,
+  LINE_WIDTH,
+  Overlay,
+} from '~/lib/overlay';
 import { SourceData } from '~/components/SourceData';
 import { ZOrderAnchor } from '~/components/ZOrderAnchor';
 
@@ -11,16 +18,6 @@ interface AviationOverlayLayersProps {
   standaloneFixFeatures?: FixFeature[];
 }
 
-const KIND_LINE_COLOR: Record<OverlayKind, string> = {
-  sid: '#10b981',
-  star: '#f59e0b',
-  app: '#a855f7',
-  route: '#3b82f6',
-};
-
-const LINE_WIDTH = 3;
-const CASING_WIDTH = LINE_WIDTH + 2;
-const DASH_PATTERN: [number, number] = [4, 3];
 const ANCHOR_LAYER_ID = 'aviation-zorder-anchor';
 const ROUTE_ANCHOR_LAYER_ID = 'route-zorder-anchor';
 
@@ -50,8 +47,8 @@ export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (pro
       <For each={props.overlays}>
         {(overlay) => {
           const lineFeatures = createMemo(() => lineSegmentsToFeatures(overlay.lineSegments));
-          const hasSegments = () => overlay.lineSegments.some((s) => s.coords.length >= 2);
-          const hasDashes = () => overlay.lineSegments.some((s) => s.dashed && s.coords.length >= 2);
+          const hasSegments = () => overlay.lineSegments.length > 0;
+          const hasDashes = () => overlay.lineSegments.some((s) => s.dashed);
           const hasArrows = () => overlay.arrowFeatures.length > 0;
           const kind = overlay.kind;
           const id = overlay.id;

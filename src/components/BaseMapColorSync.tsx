@@ -44,6 +44,10 @@ export const BaseMapColorSync: Component<{ isDark: boolean }> = (props) => {
       for (const layer of ctx.map.getStyle().layers) {
         if (layer.id.endsWith('-text-layer')) {
           ctx.map.setPaintProperty(layer.id, 'text-color', textColor);
+          if (layer.id === 'fix-3d-text-layer') {
+            ctx.map.setPaintProperty(layer.id, 'icon-color', circleColor);
+            ctx.map.setPaintProperty(layer.id, 'icon-halo-color', circleStrokeColor);
+          }
         } else if (layer.id.endsWith('-fix-points')) {
           ctx.map.setPaintProperty(layer.id, 'circle-color', circleColor);
           ctx.map.setPaintProperty(layer.id, 'circle-stroke-color', circleStrokeColor);

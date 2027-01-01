@@ -33,6 +33,10 @@ export interface Settings {
     /** List the member sectors (with their own altitudes) under each combined sector. */
     expandCombinedSectors: boolean;
   };
+  route: {
+    /** Feet. Each route can have its own instead. Only used in 3D. */
+    cruiseAltitude: number;
+  };
 }
 
 export interface PopupState {
@@ -261,6 +265,8 @@ export interface AirportInfo {
   courseType: string | null;
   latitude: number | null;
   longitude: number | null;
+  /** Feet. */
+  elevation: number | null;
 }
 
 export interface Procedure {
@@ -271,6 +277,10 @@ export interface Procedure {
   // Degrees to add to a magnetic bearing to get a true bearing.
   // Undefined when airport metadata is unavailable or courseType != "Magnetic".
   magneticCorrection?: number;
+  /** Elevation of the airport in feet. Undefined when airport metadata is unavailable. */
+  elevation?: number;
+  /** Undefined when airport metadata is unavailable. */
+  airportPosition?: { latitude: number; longitude: number };
 }
 
 export interface Sequence {
@@ -309,8 +319,8 @@ export interface ProcedureSubsection {
 export interface AirportSection {
   id: string;
   isExpanded: boolean;
-  /** Magnetic courses are then drawn as if they were true. */
-  variationFailed: boolean;
+  /** Magnetic courses are then drawn as if they were true. In 3D, SIDs start at 0 ft, and STARs without altitudes stay at cruise. */
+  infoFailed: boolean;
   /** SIDs are then drawn without the legs from the runway: its position comes from the approaches. */
   runwaysFailed: boolean;
   subsections: {

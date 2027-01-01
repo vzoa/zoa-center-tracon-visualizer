@@ -1,6 +1,6 @@
 import { makePersisted } from '@solid-primitives/storage';
 import { Accessor, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
-import { BEARING_3D_OFFSET, DEFAULT_SETTINGS, PITCH_3D } from '~/lib/defaults';
+import { BEARING_3D_OFFSET, DEFAULT_CRUISE_ALTITUDE, DEFAULT_SETTINGS, PITCH_3D } from '~/lib/defaults';
 import { Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui-core';
 import { MapStyleSelector } from '~/components/MapStyleSelector';
 import { createStore, produce } from 'solid-js/store';
@@ -51,11 +51,12 @@ import { InfoPopup } from '~/components/InfoPopup';
 import { traconCeilingOf } from '~/lib/popupRows';
 import { TopMenuBar, OpenMenu } from '~/components/TopMenuBar';
 import { AviationOverlayLayers } from '~/components/AviationOverlayLayers';
+import { AviationOverlayLayers3D, AviationZOrderAnchors3D } from '~/components/AviationOverlayLayers3D';
 import { ShareButton } from '~/components/ShareButton';
 import { SectorCombinePanel } from '~/components/SectorCombinePanel';
 import { AltitudeViewLabels } from '~/components/AltitudeViewLabels';
 import { AltitudeView, LabelledView } from '~/lib/altitudeView';
-import { createCenterMap } from '~/lib/sectorShapes';
+import { createCenterMap, createDisplayedPolygons } from '~/lib/sectorShapes';
 import {
   buildOwnerMap,
   CENTER_SECTOR_NAMES,
@@ -66,6 +67,7 @@ import { Combine } from 'lucide-solid';
 import { cn } from '~/lib/utils';
 import { Coord, DisplayedRoute, RouteAddResult, RouteInput } from '~/lib/routeTypes';
 import { buildRoute } from '~/lib/routeBuilder';
+import { buildOverlayAltitudes, OverlayAltitudes } from '~/lib/altitudeProfile';
 import { isDrawable, isSameRoute, nextRouteColor } from '~/lib/displayedRoutes';
 import { procedureKey } from '~/lib/procedureGeojson';
 import { buildProcedureOverlays, buildRouteOverlay, Overlay, routeProcedures, uniqueOverlays } from '~/lib/overlay';
@@ -169,6 +171,8 @@ const App: Component = () => {
     name: 'settings',
     storage,
   });
+  // Settings saved before the cruise altitude existed.
+  if (!settings.route) setSettings('route', { cruiseAltitude: DEFAULT_CRUISE_ALTITUDE });
 
   const centerSources = CENTER_POLY_DEFINITIONS.flatMap((a) =>
     a.sectors.map((s: { sectorName: string; polyUrl: string }) => ({
@@ -259,6 +263,8 @@ const App: Component = () => {
   const [openMenu, setOpenMenu] = createSignal<OpenMenu>(null);
   const [displayedFixes, setDisplayedFixes] = createSignal<DisplayedFix[]>([]);
   const [displayedRoutes, setDisplayedRoutes] = createSignal<DisplayedRoute[]>([]);
+  /** Cruise altitudes (feet) of the routes that don't use the default, by route id. Only for 3D. */
+  const [routeCruise, setRouteCruise] = createStore<Record<string, number | undefined>>({});
   const [is3D, setIs3D] = createSignal(false);
   // Low/High show the checked center sectors on that map, labelled; TRACON the checked TRACON
   // sectors. Session-only, like 3D.
@@ -409,6 +415,8 @@ const App: Component = () => {
     else setCursor('grab');
   });
 
+  const routesByBuild = createMemo(() => [...displayedRoutes()].sort((a, b) => a.buildNumber - b.buildNumber));
+
   // Stack order (Mapbox adds in mount order; later paints on top):
   //   1. Route line overlays (bottom), the last built on top. In list order, a
   //      retried route would move down when a style switch mounts them again.
@@ -421,7 +429,7 @@ const App: Component = () => {
     const userProcs = displayedProcedures();
     const userKeys = new Set(userProcs.map(procedureKey));
     const userOverlays = userProcs.flatMap(buildProcedureOverlays);
-    const routes = [...displayedRoutes()].sort((a, b) => a.buildNumber - b.buildNumber);
+    const routes = routesByBuild();
     const routeProcOverlays = uniqueOverlays(
       routes
         .flatMap((entry) => routeProcedures(entry.route))
@@ -430,6 +438,15 @@ const App: Component = () => {
     );
     return [...routes.map(buildRouteOverlay), ...routeProcOverlays, ...userOverlays];
   });
+
+  const cruiseOf = (routeId: string) => routeCruise[routeId] ?? settings.route.cruiseAltitude;
+  // Read only in 3D.
+  const overlayAltitudes = createMemo<Map<Overlay, OverlayAltitudes>>(() =>
+    is3D()
+      ? buildOverlayAltitudes(routesByBuild(), displayedProcedures(), cruiseOf, settings.route.cruiseAltitude)
+      : new Map(),
+  );
+  const sectorsIn3D = createDisplayedPolygons(() => is3D() && overlays().length > 0, allStore, centerOwners, traconOwners);
 
   const handleProcedureToggle = (procedure: Procedure, isDisplayed: boolean) => {
     const key = procedureKey(procedure);
@@ -467,6 +484,7 @@ const App: Component = () => {
       color: retried?.color ?? nextRouteColor(displayedRoutes()),
       route,
     };
+    if (retried) setRouteCruise(added.id, routeCruise[retried.id]);
     setDisplayedRoutes((prev) =>
       retried ? prev.map((entry) => (entry === retried ? added : entry)) : [...prev, added],
     );
@@ -474,6 +492,7 @@ const App: Component = () => {
   };
 
   const handleRouteRemove = (id: string) => {
+    setRouteCruise(id, undefined);
     setDisplayedRoutes((prev) => prev.filter((entry) => entry.id !== id));
   };
 
@@ -971,6 +990,8 @@ const App: Component = () => {
             routes={displayedRoutes()}
             onRouteAdd={handleRouteAdd}
             onRouteRemove={handleRouteRemove}
+            cruiseOf={cruiseOf}
+            onCruiseChange={(id, feet) => setRouteCruise(id, feet ?? undefined)}
             fixes={displayedFixes()}
             onFixAdd={handleFixAdd}
             onFixRemove={handleFixRemove}
@@ -1067,6 +1088,7 @@ const App: Component = () => {
               <BaseMaps baseMaps={baseMaps} />
               <BaseMapColorSync isDark={mapStyle().label === 'World Dark'} />
               <GeojsonPolySources sources={allSources} />
+              <AviationZOrderAnchors3D />
               <GeojsonPolyLayers
                 displayStateStore={allStore}
                 type="tracon"
@@ -1085,7 +1107,19 @@ const App: Component = () => {
               />
               {/* Polygon layers mounted later (new TRACON config, 2D ↔ 3D) insert below this. */}
               <ZOrderAnchor id={POLYGON_ZORDER_ANCHOR} />
-              <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
+              <Show
+                when={is3D()}
+                fallback={
+                  <AviationOverlayLayers overlays={overlays()} standaloneFixFeatures={standaloneFixFeatures()} />
+                }
+              >
+                <AviationOverlayLayers3D
+                  overlays={overlays()}
+                  altitudes={overlayAltitudes()}
+                  sectors={sectorsIn3D()}
+                  standaloneFixFeatures={standaloneFixFeatures()}
+                />
+              </Show>
               <AltitudeViewLabels
                 view={altitudeView}
                 store={allStore}

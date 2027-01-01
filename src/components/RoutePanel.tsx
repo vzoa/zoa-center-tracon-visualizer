@@ -9,6 +9,10 @@ interface RoutePanelProps {
   routes: DisplayedRoute[];
   onAdd: (input: RouteInput) => Promise<RouteAddResult>;
   onRemove: (id: string) => void;
+  /** Feet: the route's own cruise altitude, or the default. */
+  cruiseOf: (routeId: string) => number;
+  /** Null: back to the default. */
+  onCruiseChange: (routeId: string, feet: number | null) => void;
 }
 
 export const RoutePanel: Component<RoutePanelProps> = (props) => {
@@ -136,7 +140,14 @@ export const RoutePanel: Component<RoutePanelProps> = (props) => {
       <Show when={props.routes.length > 0}>
         <div class="flex flex-col space-y-1">
           <For each={props.routes}>
-            {(entry) => <RouteListItem entry={entry} onRemove={() => handleRemove(entry)} />}
+            {(entry) => (
+              <RouteListItem
+                entry={entry}
+                onRemove={() => handleRemove(entry)}
+                cruise={props.cruiseOf(entry.id)}
+                onCruiseChange={(feet) => props.onCruiseChange(entry.id, feet)}
+              />
+            )}
           </For>
         </div>
       </Show>

@@ -35,11 +35,12 @@ interface TailDecision {
   starInput: SidStarInput | null;
 }
 
-const airportFix = (identifier: string, coord: Coord): RouteFix => ({
+const airportFix = (identifier: string, coord: Coord, { info }: AirportProcedurePack): RouteFix => ({
   identifier,
   lat: coord.lat,
   lon: coord.lon,
   label: identifier,
+  elevation: info?.elevation ?? 0,
 });
 
 const headTokenStr = (tokens: ClassifiedToken[], head: HeadDecision): string =>
@@ -172,8 +173,8 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
       segments: [
         {
           kind: 'direct',
-          from: airportFix(input.departure, departureCoord),
-          to: airportFix(input.destination, destinationCoord),
+          from: airportFix(input.departure, departureCoord, depPack),
+          to: airportFix(input.destination, destinationCoord, destPack),
         },
       ],
       errors,
@@ -250,7 +251,7 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
   }
 
   if (!lastFix && departureCoord) {
-    lastFix = airportFix(input.departure, departureCoord);
+    lastFix = airportFix(input.departure, departureCoord, depPack);
     anchor = departureCoord;
   }
 
@@ -410,7 +411,7 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
     segments.push({
       kind: 'direct',
       from: lastFix,
-      to: airportFix(input.destination, destinationCoord),
+      to: airportFix(input.destination, destinationCoord, destPack),
       dashed: nextSegmentDashed,
     });
     nextSegmentDashed = false;

@@ -15,6 +15,8 @@ interface TopMenuBarProps {
   routes: DisplayedRoute[];
   onRouteAdd: (input: RouteInput) => Promise<RouteAddResult>;
   onRouteRemove: (id: string) => void;
+  cruiseOf: (routeId: string) => number;
+  onCruiseChange: (routeId: string, feet: number | null) => void;
   fixes: DisplayedFix[];
   onFixAdd: (input: string) => Promise<string | null>;
   onFixRemove: (id: string) => void;
@@ -63,6 +65,8 @@ export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
           routes={props.routes}
           onRouteAdd={props.onRouteAdd}
           onRouteRemove={props.onRouteRemove}
+          cruiseOf={props.cruiseOf}
+          onCruiseChange={props.onCruiseChange}
         />
       </div>
       <div class="relative">

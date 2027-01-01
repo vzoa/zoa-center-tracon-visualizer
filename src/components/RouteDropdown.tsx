@@ -9,6 +9,8 @@ interface RouteDropdownProps {
   routes: DisplayedRoute[];
   onRouteAdd: (input: RouteInput) => Promise<RouteAddResult>;
   onRouteRemove: (id: string) => void;
+  cruiseOf: (routeId: string) => number;
+  onCruiseChange: (routeId: string, feet: number | null) => void;
 }
 
 export const RouteDropdown: Component<RouteDropdownProps> = (props) => (
@@ -19,6 +21,12 @@ export const RouteDropdown: Component<RouteDropdownProps> = (props) => (
     height="max-h-[60vh]"
     toggleDataAttr="data-route-toggle"
   >
-    <RoutePanel routes={props.routes} onAdd={props.onRouteAdd} onRemove={props.onRouteRemove} />
+    <RoutePanel
+      routes={props.routes}
+      onAdd={props.onRouteAdd}
+      onRemove={props.onRouteRemove}
+      cruiseOf={props.cruiseOf}
+      onCruiseChange={props.onCruiseChange}
+    />
   </MenuDropdown>
 );

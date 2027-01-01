@@ -13,7 +13,7 @@ import {
   TRACON_LABEL_OPTIONS,
 } from '~/lib/altitudeView';
 import { loadTraconPolygons } from '~/lib/sectorPolygons';
-import { createShapes, samePolygons } from '~/lib/sectorShapes';
+import { createShapes, displayedTraconPolygons, samePolygons } from '~/lib/sectorShapes';
 import { FitToPolygons } from '~/components/FitToPolygons';
 import { SourceData } from '~/components/SourceData';
 
@@ -57,27 +57,12 @@ export const AltitudeViewLabels: Component<AltitudeViewLabelsProps> = (props) =>
         props.store.areaDisplayStates.flatMap((a) => a.sectors).map((s) => [s.name, s]),
       ),
   );
-  const traconConfigs = createMemo(() => new Map(props.store.areaDisplayStates.map((a) => [a.name, a.selectedConfig])));
 
-  // A combined sector shows when its parent is checked, like its polygons. A TRACON polygon
-  // shows in its own area's selected config, whichever area its parent is in.
   const visiblePolygons = createMemo<SectorPolygon[]>(
     () => {
       const view = props.view();
       if (isCenterView(view)) return props.centerMap()?.shown ?? [];
-      if (view === 'tracon') {
-        const owners = props.traconOwners();
-        const configs = traconConfigs();
-        return (traconShapes() ?? []).filter((p) => {
-          const config = configs.get(p.area);
-          return (
-            config !== undefined &&
-            p.configs.includes(config) &&
-            traconSectors().get(owners.get(p.sector) ?? p.sector)?.isDisplayed
-          );
-        });
-      }
-      return [];
+      return view === 'tracon' ? displayedTraconPolygons(traconShapes() ?? [], props.store, props.traconOwners()) : [];
     },
     [],
     { equals: samePolygons },

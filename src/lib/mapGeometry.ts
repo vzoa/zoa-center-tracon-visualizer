@@ -215,6 +215,15 @@ export const continuousLon = (lon: number, previous: number): number => {
 // so a 2-point direct over hundreds of miles renders as a rhumb line. Returning
 // densely-sampled great-circle vertices makes it follow the actual sphere.
 // Antimeridian: longitudes are kept continuous past ±180°; Mapbox wraps them.
+/** The vertical position of a latitude on the map, where lines between vertices are straight. */
+export const mercatorY = (lat: number): number => Math.asinh(Math.tan((lat * Math.PI) / 180));
+
+/** The point at `fraction` of the way on the straight line that Mapbox draws between two vertices (Mercator). */
+export const pointBetween = (a: [number, number], b: [number, number], fraction: number): [number, number] => {
+  const y = mercatorY(a[1]) + (mercatorY(b[1]) - mercatorY(a[1])) * fraction;
+  return [a[0] + (b[0] - a[0]) * fraction, (Math.atan(Math.sinh(y)) * 180) / Math.PI];
+};
+
 export const greatCircleCoords = (
   fromLat: number,
   fromLon: number,
@@ -288,8 +297,24 @@ export interface ArrowFeature {
   properties: Record<string, never>;
 }
 
+/** The altitudes (feet) published at a fix. Null: no limit on that side. */
+export interface AltitudeLimits {
+  min: number | null;
+  max: number | null;
+}
+
+/** A point of a line. */
+export interface LineVertex {
+  coord: [number, number];
+  /**
+   * What is known about the altitude here, for 3D: the limits published at a fix, or the elevation on
+   * a runway and at an airport. Not set between fixes (great circles, arcs, arrow tips).
+   */
+  altitude?: AltitudeLimits;
+}
+
 export interface LineSegment {
-  coords: [number, number][];
+  vertices: LineVertex[];
   dashed: boolean;
 }
 
@@ -302,12 +327,14 @@ export interface LineFeature {
 export interface SequenceGeometry {
   lineSegments: LineSegment[];
   fixFeatures: FixFeature[];
+  /** For each fix, its point on the line. The only fix of a sequence has no line. */
+  fixVertices: LineVertex[];
   arrowFeatures: ArrowFeature[];
 }
 
 export const lineSegmentsToFeatures = (segments: LineSegment[]): LineFeature[] =>
   segments.map((seg) => ({
     type: 'Feature',
-    geometry: { type: 'LineString', coordinates: seg.coords },
+    geometry: { type: 'LineString', coordinates: seg.vertices.map((v) => v.coord) },
     properties: { dashed: seg.dashed },
   }));
