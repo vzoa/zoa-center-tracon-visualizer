@@ -135,7 +135,9 @@ export function useAirportSections(storage: Pick<Storage, 'getItem' | 'setItem' 
       update(id, (section) => applyPack(section, pack));
       // All of them again: what has loaded now can change how the others are drawn, like the magnetic variation.
       const checked = SUBSECTION_ORDER.flatMap(({ key }) =>
-        find(id)!.subsections[key].items.filter((i) => i.isDisplayed).map((i) => i.procedure),
+        find(id)!
+          .subsections[key].items.filter((i) => i.isDisplayed)
+          .map((i) => i.procedure),
       );
       setDisplayedProcedures((prev) => [...prev.filter((p) => p.airport !== id), ...checked]);
     });

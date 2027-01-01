@@ -7,45 +7,27 @@ export const ARC_THRESHOLD_DEG = 60;
 export const ARC_DISTANCE_NM = MANUAL_ARROW_DISTANCE_NM / 2;
 export const ARC_STEPS = 12;
 
-export const ARROW_LEGTYPES: LegType[] = [
-  'HeadingToManual',
-  'CourseToManual',
-  'FromFixToManual',
-  'ManualTermination',
-];
+export const ARROW_LEGTYPES: LegType[] = ['HeadingToManual', 'CourseToManual', 'FromFixToManual', 'ManualTermination'];
 
 // (0, 0) is the navdata API's "coordinates unknown" sentinel — Greenwich/Equator
 // is never a real navaid. Treat it as missing rather than rendering to it.
-export const isValidCoord = (
-  lat: number | null | undefined,
-  lon: number | null | undefined,
-): boolean =>
-  lat != null &&
-  lon != null &&
-  Number.isFinite(lat) &&
-  Number.isFinite(lon) &&
-  !(lat === 0 && lon === 0);
+export const isValidCoord = (lat: number | null | undefined, lon: number | null | undefined): boolean =>
+  lat != null && lon != null && Number.isFinite(lat) && Number.isFinite(lon) && !(lat === 0 && lon === 0);
 
-export const coordPair = (
-  p: { latitude: number | null | undefined; longitude: number | null | undefined },
-): { lat: number; lon: number } | null => {
+export const coordPair = (p: {
+  latitude: number | null | undefined;
+  longitude: number | null | undefined;
+}): { lat: number; lon: number } | null => {
   if (!isValidCoord(p.latitude, p.longitude)) return null;
   return { lat: p.latitude as number, lon: p.longitude as number };
 };
 
-export const destinationPoint = (
-  lat: number,
-  lon: number,
-  bearingDeg: number,
-  distanceNM: number,
-) => {
+export const destinationPoint = (lat: number, lon: number, bearingDeg: number, distanceNM: number) => {
   const angular = distanceNM / EARTH_RADIUS_NM;
   const bearing = (bearingDeg * Math.PI) / 180;
   const lat1 = (lat * Math.PI) / 180;
   const lon1 = (lon * Math.PI) / 180;
-  const lat2 = Math.asin(
-    Math.sin(lat1) * Math.cos(angular) + Math.cos(lat1) * Math.sin(angular) * Math.cos(bearing),
-  );
+  const lat2 = Math.asin(Math.sin(lat1) * Math.cos(angular) + Math.cos(lat1) * Math.sin(angular) * Math.cos(bearing));
   const lon2 =
     lon1 +
     Math.atan2(
@@ -75,11 +57,9 @@ export const distanceBetween = (lat1: number, lon1: number, lat2: number, lon2: 
 
 // destinationPoint/bearingBetween work in true (geographic) bearings; navdata
 // emits magnetic bearings. variation > 0 = easterly.
-export const toTrue = (magneticDeg: number, correction: number): number =>
-  (magneticDeg + correction + 360) % 360;
+export const toTrue = (magneticDeg: number, correction: number): number => (magneticDeg + correction + 360) % 360;
 
-export const angleDifference = (a: number, b: number): number =>
-  Math.abs(((b - a + 540) % 360) - 180);
+export const angleDifference = (a: number, b: number): number => Math.abs(((b - a + 540) % 360) - 180);
 
 export const interpolateBearing = (from: number, to: number, t: number): number => {
   const diff = ((to - from + 540) % 360) - 180;
@@ -183,8 +163,7 @@ export const manualLegTip = (
   const courseTrue = toTrue(courseMag, magneticCorrection);
   const rwyHdgMag = runwayTransition ? runwayHeading(runwayTransition) : null;
   // Magnetic-vs-magnetic: the constant correction cancels in angleDifference.
-  const needsArc =
-    rwyHdgMag !== null && angleDifference(rwyHdgMag, courseMag) > ARC_THRESHOLD_DEG;
+  const needsArc = rwyHdgMag !== null && angleDifference(rwyHdgMag, courseMag) > ARC_THRESHOLD_DEG;
 
   let arc: ManualLegTip['arc'] = null;
   let straightStart = prev;
@@ -192,15 +171,8 @@ export const manualLegTip = (
     arc = generateArcPoints(prev, toTrue(rwyHdgMag!, magneticCorrection), courseTrue);
     straightStart = arc.end;
   }
-  const straightDist = needsArc
-    ? MANUAL_ARROW_DISTANCE_NM - ARC_DISTANCE_NM
-    : MANUAL_ARROW_DISTANCE_NM;
-  const tip = destinationPoint(
-    straightStart.latitude,
-    straightStart.longitude,
-    courseTrue,
-    straightDist,
-  );
+  const straightDist = needsArc ? MANUAL_ARROW_DISTANCE_NM - ARC_DISTANCE_NM : MANUAL_ARROW_DISTANCE_NM;
+  const tip = destinationPoint(straightStart.latitude, straightStart.longitude, courseTrue, straightDist);
   return { prev, tip, arc, courseTrue };
 };
 

@@ -20,7 +20,9 @@ export const mapStyleStorage = {
 export const baseMapStorage = {
   serialize: (maps: BaseMapState[]): string => JSON.stringify(maps.map(({ id, checked }) => ({ id, checked }))),
   deserialize: (saved: string): BaseMapState[] => {
-    const checkedById = new Map((JSON.parse(saved) as { id: string; checked: boolean }[]).map((m) => [m.id, m.checked]));
+    const checkedById = new Map(
+      (JSON.parse(saved) as { id: string; checked: boolean }[]).map((m) => [m.id, m.checked]),
+    );
     return BASE_MAPS.map((m) => ({ id: m.name, baseMap: m, checked: checkedById.get(m.name) ?? m.showDefault }));
   },
 };

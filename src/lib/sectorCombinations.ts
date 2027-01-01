@@ -61,7 +61,9 @@ export function sanitizeCombinations(raw: unknown, sectorNames: ReadonlySet<stri
 }
 
 const withoutMember = (combinations: readonly SectorCombination[], sector: string): SectorCombination[] =>
-  combinations.map((c) => (c.children.includes(sector) ? { ...c, children: c.children.filter((s) => s !== sector) } : c));
+  combinations.map((c) =>
+    c.children.includes(sector) ? { ...c, children: c.children.filter((s) => s !== sector) } : c,
+  );
 
 /** Starts an empty combination owned by `parent`, taking it out of any combination it was a member of. */
 export function addCombination(combinations: readonly SectorCombination[], parent: string): SectorCombination[] {
@@ -97,7 +99,9 @@ export function removeMember(
   parent: string,
   sector: string,
 ): SectorCombination[] {
-  return combinations.map((c) => (c.parent === parent ? { ...c, children: c.children.filter((s) => s !== sector) } : c));
+  return combinations.map((c) =>
+    c.parent === parent ? { ...c, children: c.children.filter((s) => s !== sector) } : c,
+  );
 }
 
 /**
@@ -190,10 +194,13 @@ export function splitGroup(combinations: readonly SectorCombination[], group: Se
 
 /** Splits NCT into one combination per area. */
 export function splitNctIntoAreas(combinations: readonly SectorCombination[]): SectorCombination[] {
-  return NCT_AREAS.reduce<SectorCombination[]>((next, area) => {
-    const group = AREA_GROUPS.get(area);
-    return group ? combineGroup(next, group) : next;
-  }, [...combinations]);
+  return NCT_AREAS.reduce<SectorCombination[]>(
+    (next, area) => {
+      const group = AREA_GROUPS.get(area);
+      return group ? combineGroup(next, group) : next;
+    },
+    [...combinations],
+  );
 }
 
 export interface AltitudeBand {

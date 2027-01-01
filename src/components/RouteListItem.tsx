@@ -64,10 +64,7 @@ export const RouteListItem: Component<RouteListItemProps> = (props) => {
               <span class="text-white font-mono text-sm">
                 {route().departure} → {route().destination}
               </span>
-              <Show
-                when={!props.isLoading}
-                fallback={<span class="text-slate-400 text-xs">Loading…</span>}
-              >
+              <Show when={!props.isLoading} fallback={<span class="text-slate-400 text-xs">Loading…</span>}>
                 <Show when={problemCount() > 0}>
                   <span class="text-red-300 text-xs">
                     {problemCount()} {problemCount() === 1 ? 'problem' : 'problems'}
@@ -111,7 +108,10 @@ export const RouteListItem: Component<RouteListItemProps> = (props) => {
           <Show when={route().segments.length > 0}>
             <div class="text-slate-400 text-xs">{distanceLabel(route())}</div>
           </Show>
-          <div class="flex items-center space-x-1.5 text-slate-400 text-xs" title="Empty the field for the default in Settings">
+          <div
+            class="flex items-center space-x-1.5 text-slate-400 text-xs"
+            title="Empty the field for the default in Settings"
+          >
             <span>Cruise altitude</span>
             <CruiseAltitudeInput
               value={props.cruise}

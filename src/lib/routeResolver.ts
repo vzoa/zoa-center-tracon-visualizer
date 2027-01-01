@@ -1,8 +1,4 @@
-import {
-  isValidNavdataIdentifier,
-  navdataAirwayUrl,
-  navdataPointUrl,
-} from '~/lib/config';
+import { isValidNavdataIdentifier, navdataAirwayUrl, navdataPointUrl } from '~/lib/config';
 import {
   ARROW_LEGTYPES,
   coordPair,
@@ -13,14 +9,7 @@ import {
   manualLegTip,
 } from '~/lib/mapGeometry';
 import { isRunwayTransition, isTrunkTransition } from '~/lib/routeFilter';
-import {
-  Airway,
-  AirwayPoint,
-  PointLookupResult,
-  ProcedureKind,
-  Procedure,
-  Sequence,
-} from '~/lib/types';
+import { Airway, AirwayPoint, PointLookupResult, ProcedureKind, Procedure, Sequence } from '~/lib/types';
 import { Coord, RouteFix } from '~/lib/routeTypes';
 
 export const VECTOR_FIX_IDENTIFIER = 'VECTOR';
@@ -118,10 +107,7 @@ export const resolveFixAllCandidates = async (id: string): Promise<RouteFix[]> =
     }));
 };
 
-export const resolveFix = async (
-  id: string,
-  anchor: Coord | null,
-): Promise<RouteFix | null> => {
+export const resolveFix = async (id: string, anchor: Coord | null): Promise<RouteFix | null> => {
   const all = await resolveFixAllCandidates(id);
   if (all.length === 0) return null;
   if (!anchor || all.length === 1) return all[0];
@@ -133,10 +119,7 @@ export const resolveFix = async (
   );
 };
 
-export const parseFixRadialDistance = async (
-  raw: string,
-  anchor: Coord | null,
-): Promise<RouteFix | null> => {
+export const parseFixRadialDistance = async (raw: string, anchor: Coord | null): Promise<RouteFix | null> => {
   const m = raw.match(/^([A-Z]{3,5})(\d{3})(\d{3})$/);
   if (!m) return null;
   const [, fixId, radialStr, distStr] = m;
@@ -203,11 +186,7 @@ const indexAirway = (airway: Airway): AirwayIndex => {
 // BFS across the airway's sub-segment graph. Within each sub-segment,
 // consecutive points are bidirectional neighbors. Across sub-segments, points
 // sharing an identifier are the same node (junction).
-const findAirwayPath = (
-  airway: Airway,
-  fromId: string,
-  toId: string,
-): AirwayPoint[] | null => {
+const findAirwayPath = (airway: Airway, fromId: string, toId: string): AirwayPoint[] | null => {
   const { subSegs, idToPositions } = indexAirway(airway);
   if (!idToPositions.has(fromId) || !idToPositions.has(toId)) return null;
 
@@ -288,9 +267,7 @@ const sequencesForTransition = (
     const matched = procedure.sequences.filter((s) => s.transition === transition);
     if (matched.length > 0) return { sequences: matched, fallback: false };
   }
-  const trunk = procedure.sequences.filter((s) =>
-    isTrunkTransition(s.transition, procedure.identifier),
-  );
+  const trunk = procedure.sequences.filter((s) => isTrunkTransition(s.transition, procedure.identifier));
   return { sequences: trunk, fallback: transition !== null };
 };
 
@@ -349,10 +326,7 @@ export interface SidStarResolution {
 // compute the rendered arrow tip via manualLegTip so the en-route line attaches
 // at exactly the rendered tip — including arc-adjustment when the vector leg
 // is the first off a steep runway course.
-const sidVectorTip = (
-  transitionSeqs: Sequence[],
-  magneticCorrection: number,
-): RouteFix | null => {
+const sidVectorTip = (transitionSeqs: Sequence[], magneticCorrection: number): RouteFix | null => {
   if (transitionSeqs.length === 0) return null;
   const lastSeq = transitionSeqs[transitionSeqs.length - 1];
   if (lastSeq.points.length === 0) return null;
@@ -380,7 +354,7 @@ const sidVectorTip = (
     prev,
     lastPoint.course,
     magneticCorrection,
-    isAtRunwayOrigin ? lastSeq.transition ?? null : null,
+    isAtRunwayOrigin ? (lastSeq.transition ?? null) : null,
   );
   return {
     identifier: VECTOR_FIX_IDENTIFIER,
@@ -401,8 +375,10 @@ export const resolveSidStar = (
   const procedure = findProcedure(procedures, input.name);
   if (!procedure) return null;
 
-  const { sequences: transitionSeqs, fallback: transitionFallback } =
-    sequencesForTransition(procedure, input.transition);
+  const { sequences: transitionSeqs, fallback: transitionFallback } = sequencesForTransition(
+    procedure,
+    input.transition,
+  );
 
   let connectingFix: RouteFix | null = null;
   let endsWithVector = false;

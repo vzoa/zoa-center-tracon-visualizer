@@ -110,9 +110,8 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                   <p class="text-red-400">{section.error ?? 'Could not load everything.'}</p>
                   <Show when={section.infoFailed}>
                     <p class="text-red-400">
-                      Could not load the magnetic variation and the elevation, so headings and curved legs are
-                      drawn in the wrong direction. In 3D, SIDs start at 0 ft, and STARs without altitudes stay at
-                      cruise.
+                      Could not load the magnetic variation and the elevation, so headings and curved legs are drawn in
+                      the wrong direction. In 3D, SIDs start at 0 ft, and STARs without altitudes stay at cruise.
                     </p>
                   </Show>
                   <Show when={section.runwaysFailed}>
@@ -145,10 +144,7 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                             </svg>
                             <span class="text-sm font-semibold">
                               {sub.label}{' '}
-                              <Show
-                                when={!subsection.loadFailed}
-                                fallback={<span class="text-red-400">(failed)</span>}
-                              >
+                              <Show when={!subsection.loadFailed} fallback={<span class="text-red-400">(failed)</span>}>
                                 ({subsection.items.length})
                               </Show>
                             </span>

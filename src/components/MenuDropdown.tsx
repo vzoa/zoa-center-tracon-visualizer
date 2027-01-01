@@ -37,14 +37,10 @@ export const MenuDropdown: Component<MenuDropdownProps> = (props) => {
     <div
       ref={panelRef}
       class={`absolute top-full left-0 mt-1 ${props.width} ${props.height} bg-slate-800 rounded-lg shadow-2xl border border-slate-700 transition-all duration-200 ease-out z-[100] ${
-        props.isOpen
-          ? 'opacity-100 visible translate-y-0'
-          : 'opacity-0 invisible -translate-y-2 pointer-events-none'
+        props.isOpen ? 'opacity-100 visible translate-y-0' : 'opacity-0 invisible -translate-y-2 pointer-events-none'
       }`}
     >
-      <div class={`p-4 ${props.height} overflow-y-auto overscroll-contain`}>
-        {props.children}
-      </div>
+      <div class={`p-4 ${props.height} overflow-y-auto overscroll-contain`}>{props.children}</div>
     </div>
   );
 };

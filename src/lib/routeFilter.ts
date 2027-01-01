@@ -3,10 +3,8 @@ import { Sequence } from '~/lib/types';
 // Trunk = applies regardless of chosen transition. The navdata uses 'ALL' for
 // runway-common tails of STARs (and some SIDs), alongside the
 // empty/null/procedure-named conventions.
-export const isTrunkTransition = (
-  t: string | null | undefined,
-  procedureIdentifier: string,
-): boolean => !t || t === '' || t === procedureIdentifier || t === 'ALL';
+export const isTrunkTransition = (t: string | null | undefined, procedureIdentifier: string): boolean =>
+  !t || t === '' || t === procedureIdentifier || t === 'ALL';
 
 /** A sequence for one runway, such as `RW28R` or `RW01B` (B: both parallels). */
 export const isRunwayTransition = (t: string | null | undefined): boolean => !!t && /^RW\d/.test(t);

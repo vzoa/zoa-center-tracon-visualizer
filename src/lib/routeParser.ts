@@ -1,11 +1,4 @@
-export type TokenType =
-  | 'sidProc'
-  | 'starProc'
-  | 'dct'
-  | 'airway'
-  | 'fix'
-  | 'latlon'
-  | 'frd';
+export type TokenType = 'sidProc' | 'starProc' | 'dct' | 'airway' | 'fix' | 'latlon' | 'frd';
 
 export interface ClassifiedToken {
   raw: string;
@@ -35,10 +28,7 @@ const classifyStandalone = (t: string): TokenType => {
   return 'fix';
 };
 
-export const classifyToken = (
-  t: string,
-  position: 'first' | 'last' | 'middle',
-): TokenType => {
+export const classifyToken = (t: string, position: 'first' | 'last' | 'middle'): TokenType => {
   if (t.includes('.')) {
     if (position === 'first') return 'sidProc';
     if (position === 'last') return 'starProc';
@@ -51,8 +41,7 @@ export const parseRoute = (raw: string): ParseResult => {
   const rawTokens = tokenize(raw);
   const n = rawTokens.length;
   const tokens: ClassifiedToken[] = rawTokens.map((t, i) => {
-    const position: 'first' | 'last' | 'middle' =
-      i === 0 ? 'first' : i === n - 1 ? 'last' : 'middle';
+    const position: 'first' | 'last' | 'middle' = i === 0 ? 'first' : i === n - 1 ? 'last' : 'middle';
     return { raw: t, type: classifyToken(t, position), index: i };
   });
   return { tokens };

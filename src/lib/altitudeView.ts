@@ -339,7 +339,8 @@ export function labelColors(color: string, darkMap: boolean): { text: string; ha
     const mixed = rgb.slice(0, 3).map((c) => Math.round(c + ((toward - c) * step) / 20));
     const a = relativeLuminance(mixed);
     const ratio = (Math.max(a, haloLuminance) + 0.05) / (Math.min(a, haloLuminance) + 0.05);
-    if (ratio >= MIN_LABEL_CONTRAST) return { text: colorString.to.hex(mixed[0], mixed[1], mixed[2]) ?? fallback, halo };
+    if (ratio >= MIN_LABEL_CONTRAST)
+      return { text: colorString.to.hex(mixed[0], mixed[1], mixed[2]) ?? fallback, halo };
   }
   return { text: fallback, halo };
 }

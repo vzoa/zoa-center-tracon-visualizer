@@ -9,7 +9,8 @@
   "scripts": {
     "start": "vite",
     "dev": "vite",
-    "build": "vite build",
+    "check": "tsc --noEmit && prettier --check \"src/**/*.{ts,tsx}\"",
+    "build": "tsc --noEmit && vite build",
     "serve": "vite preview"
   },
   "license": "MIT",
