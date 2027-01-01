@@ -16,7 +16,7 @@ This application combines the Oakland Center (ZOA) and TRACON airspace visualize
 - Interactive map visualization using Mapbox GL
 - Airspace sector display with customizable colors
 - Configuration switching for different flow states (SFOW/SFOE, airport configs)
-- Side view - a vertical slice through the checked sectors at any point and angle
+- Side view - a vertical slice through the checked sectors at any point and angle, or along a route
 - Shareable URLs - copy a link that restores your current sector and configuration state
 - Embeddable maps - a link that shows only a labelled Low, High or TRACON map, for use on a website
 - Persistent state saved to browser localStorage
@@ -75,6 +75,23 @@ pnpm run serve
 | Esc | Close the side view |
 
 Center sectors start at the top of the TRACON airspace below them, also where the TRACON sector isn't checked.
+
+### Along a route
+
+1. Add a route in the **Routes** menu, then click the chart icon next to it. The side view opens at the departure airport, 30 NM wide. Only one side view is open at a time.
+2. The panel shows the route at its expected altitude, with the checked sectors that it passes through. The horizontal axis is the distance from departure along the route, also around turns. The top is 1,000 ft above the highest point of the route.
+3. Move along the route:
+
+| Control | Effect |
+|---|---|
+| Drag the marker on the map, or click the map | Move to the closest place on the route |
+| Drag in the panel | Move along the route |
+| D / W or right / up arrow | Move toward the destination |
+| A / S or left / down arrow | Move toward the departure |
+| Scroll in the panel | Zoom the distance |
+| Esc, or the chart icon | Close the side view |
+
+When the SID or STAR has several runways, pick one at the top of the panel. An arrow marks where a published leg ends in radar vectors, and a dashed line where the way to the next fix isn't published. Each route's cruise altitude is in its details in the **Routes** menu.
 
 ## Embedding a map
 

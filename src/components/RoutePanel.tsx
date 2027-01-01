@@ -13,6 +13,9 @@ interface RoutePanelProps {
   cruiseOf: (routeId: string) => number;
   /** Null: back to the default. */
   onCruiseChange: (routeId: string, feet: number | null) => void;
+  /** The route in the side view. */
+  sideViewRouteId: string | null;
+  onSideViewToggle: (routeId: string) => void;
 }
 
 export const RoutePanel: Component<RoutePanelProps> = (props) => {
@@ -146,6 +149,8 @@ export const RoutePanel: Component<RoutePanelProps> = (props) => {
                 onRemove={() => handleRemove(entry)}
                 cruise={props.cruiseOf(entry.id)}
                 onCruiseChange={(feet) => props.onCruiseChange(entry.id, feet)}
+                isInSideView={props.sideViewRouteId === entry.id}
+                onSideViewToggle={() => props.onSideViewToggle(entry.id)}
               />
             )}
           </For>

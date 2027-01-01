@@ -1,7 +1,20 @@
 import { Component, createEffect, createMemo, createSignal, For, Index, JSX, onCleanup, onMount, Show } from 'solid-js';
 import { X } from 'lucide-solid';
+import { RunwaySelect } from '~/components/RunwaySelect';
+import { SideViewRouteProfile } from '~/components/SideViewRouteProfile';
 import { formatMaxAlt, formatMinAlt, labelColors } from '~/lib/altitudeView';
+import { feetOnPath, feetRangeOnPath } from '~/lib/routePath';
 import { axisTicks, blocksAt, isFlat, limitsWithHeight, normalizeHeading, SliceBlock } from '~/lib/sideView';
+import {
+  FONT_SIZE,
+  Label,
+  LABEL_PADDING,
+  labelWidth,
+  LINE_HEIGHT,
+  overlaps,
+  TextMeasurer,
+  textMeasurer,
+} from '~/lib/sideViewLabels';
 import { SideView } from '~/lib/useSideView';
 import { cn } from '~/lib/utils';
 
@@ -26,27 +39,14 @@ const DISTANCE_TICK_SPACING = 90;
 const TURN_DEG_PER_PX = 0.3;
 const ZOOM_PER_WHEEL_PX = 0.0015;
 
-const FONT_SIZE = 12;
-const LINE_HEIGHT = 13;
-const LABEL_PADDING = 2;
-
 /** In pixels, for airspace at a single altitude: it is drawn as a line, and the mouse only has to be near it. */
 const FLAT_DRAWN_HEIGHT = 1.5;
 const FLAT_HOVER_HEIGHT = 8;
 
-const PLOT_CLIP = 'side-view-plot';
+/** Room between the line of a route and the label of a sector, in pixels. */
+const ROUTE_CLEARANCE = 5;
 
-/** Measures bold text in the font of an element. The labels are measured again on every frame, so it keeps the results. */
-const textMeasurer = (element: HTMLElement) => {
-  const context = document.createElement('canvas').getContext('2d')!;
-  context.font = `bold ${FONT_SIZE}px ${getComputedStyle(element).fontFamily}`;
-  const widths = new Map<string, number>();
-  return (text: string): number => {
-    const width = widths.get(text) ?? context.measureText(text).width;
-    widths.set(text, width);
-    return width;
-  };
-};
+const PLOT_CLIP = 'side-view-plot';
 
 /**
  * As much of the owner, top and bottom as fits: on three lines, on one, or only the owner. The label of
@@ -56,7 +56,7 @@ const labelLines = (
   { owner, minAlt, maxAlt }: SliceBlock,
   width: number,
   height: number,
-  widthOf: (text: string) => number,
+  widthOf: TextMeasurer,
 ): string[] => {
   const [top, bottom] = [formatMaxAlt(maxAlt), formatMinAlt(minAlt)];
   const variants = [[owner, top, bottom], [`${owner} ${top}/${bottom}`], [owner]];
@@ -66,30 +66,19 @@ const labelLines = (
   return variants.find(fits) ?? [];
 };
 
-/** Centered on `x` and `y`, in pixels. */
-interface Label {
-  lines: string[];
-  x: number;
-  y: number;
-}
+const formatDistance = (nm: number) => (Math.abs(nm) < 10 ? nm.toFixed(1) : Math.round(nm).toString());
+const formatNm = (nm: number) => `${formatDistance(nm)} NM`;
 
-const labelWidth = ({ lines }: Pick<Label, 'lines'>, widthOf: (text: string) => number) =>
-  Math.max(0, ...lines.map(widthOf));
-
-const overlaps = (a: Label, b: Label, widthOf: (text: string) => number) =>
-  Math.abs(a.x - b.x) * 2 < labelWidth(a, widthOf) + labelWidth(b, widthOf) &&
-  Math.abs(a.y - b.y) * 2 < (a.lines.length + b.lines.length) * LINE_HEIGHT;
-
-const formatNm = (nm: number) => `${Math.abs(nm) < 10 ? nm.toFixed(1) : Math.round(nm)} NM`;
+const formatFeet = (feet: number) => `${(Math.round(feet / 100) * 100).toLocaleString('en-US')} ft`;
 
 /**
- * The side view, docked below the map: distance from the point across, altitude up. It shrinks when the
- * map above it reaches its minimum height (see `App.tsx`).
+ * The side view, docked below the map: distance across, from the point or along the route, and altitude up.
+ * It shrinks when the map above it reaches its minimum height (see `App.tsx`).
  */
 export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
   let panel!: HTMLDivElement;
   let plotArea!: HTMLDivElement;
-  let widthOf: (text: string) => number = () => 0;
+  let widthOf: TextMeasurer = () => 0;
   const [height, setHeight] = createSignal(INITIAL_HEIGHT);
   const [size, setSize] = createSignal({ width: 0, height: 0 });
   /** In pixels, because the sectors also move below a mouse that doesn't. */
@@ -110,15 +99,21 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
   }));
   const nmPerPx = () => props.view.widthNm() / plot().width;
   const altPerPx = () => props.view.topAlt() / plot().height;
-  const xOf = (nm: number) => MARGIN.left + plot().width / 2 + nm / nmPerPx();
+  const xOf = (nm: number) => MARGIN.left + plot().width / 2 + (nm - props.view.centerNm()) / nmPerPx();
   const yOf = (alt: number) => MARGIN.top + plot().height * (1 - alt / props.view.topAlt());
   const bottomEdge = () => MARGIN.top + plot().height;
   const rightEdge = () => MARGIN.left + plot().width;
 
   const altitudeTicks = createMemo(() => axisTicks(0, props.view.topAlt(), plot().height / ALTITUDE_TICK_SPACING));
+  const visibleNm = () => {
+    const [center, half] = [props.view.centerNm(), props.view.widthNm() / 2];
+    return { from: center - half, to: center + half };
+  };
   const distanceTicks = createMemo(() => {
-    const half = props.view.widthNm() / 2;
-    return half > 0 ? axisTicks(-half, half, plot().width / DISTANCE_TICK_SPACING) : [];
+    const { from, to } = visibleNm();
+    const ticks = to > from ? axisTicks(from, to, plot().width / DISTANCE_TICK_SPACING) : [];
+    const path = props.view.route()?.path;
+    return path ? ticks.filter((nm) => nm >= 0 && nm <= path.length) : ticks;
   });
 
   const colors = () =>
@@ -126,13 +121,34 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
       ? { background: '#111827', grid: '#374151', text: '#d1d5db' }
       : { background: '#ffffff', grid: '#e5e7eb', text: '#374151' };
 
+  /**
+   * The label of a block, in the middle of the part that is visible. Where the route passes through it, the
+   * label is in the larger part above or below the route, if it fits there.
+   */
+  const placeLabel = (block: SliceBlock, left: number, right: number, top: number, bottom: number): Label => {
+    const x = (left + right) / 2;
+    const centered = { lines: labelLines(block, right - left, bottom - top, widthOf), x, y: (top + bottom) / 2 };
+    const path = props.view.route()?.path;
+    if (!path || centered.lines.length === 0) return centered;
+    const half = labelWidth(centered, widthOf) / 2;
+    const nmOf = (px: number) => props.view.centerNm() + (px - xOf(props.view.centerNm())) * nmPerPx();
+    const feet = feetRangeOnPath(path, nmOf(x - half), nmOf(x + half));
+    if (!feet) return centered;
+    const [lineBottom, lineTop] = [yOf(feet[0] / 100) + ROUTE_CLEARANCE, yOf(feet[1] / 100) - ROUTE_CLEARANCE];
+    const halfHeight = (centered.lines.length * LINE_HEIGHT) / 2;
+    if (centered.y + halfHeight <= lineTop || centered.y - halfHeight >= lineBottom) return centered;
+    const [from, to] = lineTop - top > bottom - lineBottom ? [top, lineTop] : [lineBottom, bottom];
+    const lines = labelLines(block, right - left, to - from, widthOf);
+    return lines.length > 0 ? { lines, x, y: (from + to) / 2 } : centered;
+  };
+
   const shapes = createMemo(() => {
-    const half = props.view.widthNm() / 2;
+    const { from, to } = visibleNm();
     const placed: Label[] = [];
     return (
       props.view
         .blocks()
-        .filter((block) => block.to > -half && block.from < half)
+        .filter((block) => block.to > from && block.from < to && block.minAlt <= props.view.topAlt())
         // Flat ones last: they are drawn over the edges of the others, and their labels use the room that is left.
         .sort((a, b) => Number(isFlat(a)) - Number(isFlat(b)))
         .map((block) => {
@@ -140,12 +156,10 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
           const [x1, x2] = [xOf(block.from), xOf(block.to)];
           const [bottom, top] = limitsWithHeight(block, FLAT_DRAWN_HEIGHT * altPerPx());
           const [y1, y2] = [yOf(top), yOf(bottom)];
-          // The label is in the middle of the part that is visible.
           const [left, right] = [Math.max(x1, MARGIN.left), Math.min(x2, rightEdge())];
-          const visibleTop = Math.max(y1, MARGIN.top);
-          const lines = labelLines(block, right - left, y2 - visibleTop, widthOf);
-          let label: Label = { lines, x: (left + right) / 2, y: (visibleTop + y2) / 2 };
+          let label = placeLabel(block, left, right, Math.max(y1, MARGIN.top), y2);
           if (isFlat(block)) {
+            const { lines } = label;
             const inset = labelWidth(label, widthOf) / 2 + LABEL_PADDING;
             const y = y1 - LINE_HEIGHT / 2 - LABEL_PADDING;
             label = [label.x, left + inset, right - inset]
@@ -167,13 +181,21 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
 
   const hover = createMemo(() => {
     const at = mouse();
-    if (!at || !props.view.cut()) return null;
+    if (!at || !props.view.isPlaced()) return null;
     if (at.x < MARGIN.left || at.x > rightEdge() || at.y < MARGIN.top || at.y > bottomEdge()) return null;
-    const nm = (at.x - MARGIN.left - plot().width / 2) * nmPerPx();
+    const nm = props.view.centerNm() + (at.x - MARGIN.left - plot().width / 2) * nmPerPx();
     const alt = (1 - (at.y - MARGIN.top) / plot().height) * props.view.topAlt();
     return { ...at, nm, alt, blocks: blocksAt(props.view.blocks(), nm, alt, FLAT_HOVER_HEIGHT * altPerPx()) };
   });
   createEffect(() => props.view.setHoverNm(hover()?.nm ?? null));
+
+  const hoverText = (alt: number, nm: number): string[] => {
+    const route = props.view.route();
+    const altitude = `${(Math.round(alt) * 100).toLocaleString('en-US')} ft`;
+    if (!route) return [`${altitude}, ${formatNm(Math.abs(nm))} ${nm < 0 ? 'left' : 'right'}`];
+    if (nm < 0 || nm > route.path.length) return [altitude];
+    return [`${altitude}, ${formatNm(nm)} from departure`, `Route at ${formatFeet(feetOnPath(route.path, nm))}`];
+  };
 
   const startResize = (evt: PointerEvent & { currentTarget: HTMLElement }) => {
     const handle = evt.currentTarget;
@@ -199,7 +221,7 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
     const dx = evt.clientX - dragX;
     dragX = evt.clientX;
     // The sectors follow the mouse, so the point goes the other way.
-    props.view.move(evt.shiftKey ? { turn: -dx * TURN_DEG_PER_PX } : { right: -dx * nmPerPx() });
+    props.view.move(evt.shiftKey && !props.view.route() ? { turn: -dx * TURN_DEG_PER_PX } : { right: -dx * nmPerPx() });
   };
   const handleWheel = (evt: WheelEvent) => {
     evt.preventDefault();
@@ -212,10 +234,12 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
   };
 
   const message = () => {
-    if (!props.view.cut()) return 'Click a point on the map';
+    const route = props.view.route();
+    if (route && route.path.points.length === 0) return 'This route has no line to follow';
+    if (!props.view.isPlaced()) return 'Click a point on the map';
     if (!props.view.isLoaded()) return 'Loading sectors';
     if (!props.view.hasSectors()) return 'Check sectors in the sidebar to see them here';
-    return shapes().length === 0 ? 'No checked sectors here' : null;
+    return shapes().length === 0 && !route ? 'No checked sectors here' : null;
   };
 
   return (
@@ -230,24 +254,64 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
         title="Drag to change the height"
         onPointerDown={startResize}
       />
-      <div class="flex items-center gap-4 h-8 shrink-0 px-3 text-sm whitespace-nowrap">
-        <h2 class="font-semibold">Side View</h2>
-        <Show when={props.view.cut()}>
-          {(cut) => (
-            <>
-              <span title="Looking direction">
-                Looking {headingText(cut().heading)} ({props.north.label})
-              </span>
-              <span>{formatNm(props.view.widthNm())} wide</span>
-              <span class="text-xs text-slate-400 truncate">
-                W/S forward and back, A/D left and right, Q/E rotate. Drag to move, Shift + drag to rotate, scroll to
-                zoom.
-              </span>
-            </>
-          )}
-        </Show>
+      <div class="flex items-start gap-4 shrink-0 px-3 text-sm whitespace-nowrap">
+        {/* Wraps in a narrow window, where two runway selectors need more room. */}
+        <div class="flex flex-wrap items-center content-center gap-x-4 gap-y-1 min-w-0 grow min-h-8 py-1">
+          <h2 class="font-semibold">Side View</h2>
+          <Show when={props.view.cut()}>
+            {(cut) => (
+              <>
+                <span title="Looking direction">
+                  Looking {headingText(cut().heading)} ({props.north.label})
+                </span>
+                <span>{formatNm(props.view.widthNm())} wide</span>
+                <span class="text-xs text-slate-400 truncate flex-1">
+                  W/S forward and back, A/D left and right, Q/E rotate. Drag to move, Shift + drag to rotate, scroll to
+                  zoom.
+                </span>
+              </>
+            )}
+          </Show>
+          <Show when={props.view.route()}>
+            {(route) => (
+              <>
+                <span class="flex items-center gap-2 font-mono" title={route().entry.route.raw || 'Direct'}>
+                  <span
+                    class="w-3 h-3 rounded-sm shrink-0 border border-white/60"
+                    style={{ 'background-color': route().entry.color }}
+                  />
+                  {route().entry.route.departure} → {route().entry.route.destination}
+                </span>
+                <Show when={route().runways.departure.length > 1}>
+                  <RunwaySelect
+                    label="Departure runway"
+                    runways={route().runways.departure}
+                    value={route().chosenRunways.departure ?? route().runways.departure[0]}
+                    onChange={(departure) => props.view.chooseRunway({ departure })}
+                  />
+                </Show>
+                <Show when={route().runways.arrival.length > 1}>
+                  <RunwaySelect
+                    label="Arrival runway"
+                    runways={route().runways.arrival}
+                    value={route().chosenRunways.arrival ?? route().runways.arrival[0]}
+                    onChange={(arrival) => props.view.chooseRunway({ arrival })}
+                  />
+                </Show>
+                <span class="tabular-nums" title="Distance from departure, and altitude there">
+                  {formatDistance(route().at)} of {formatNm(route().path.length)},{' '}
+                  {formatFeet(feetOnPath(route().path, route().at))}
+                </span>
+                <span>{formatNm(props.view.widthNm())} wide</span>
+                <span class="text-xs text-slate-400 truncate flex-1">
+                  A/D or left/right to move along the route. Drag to move, scroll to zoom.
+                </span>
+              </>
+            )}
+          </Show>
+        </div>
         <button
-          class="ml-auto text-slate-400 hover:text-white cursor-pointer"
+          class="shrink-0 h-8 text-slate-400 hover:text-white cursor-pointer"
           title="Close (Esc)"
           onClick={props.view.close}
         >
@@ -256,7 +320,7 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
       </div>
 
       <div ref={plotArea} class="relative grow min-h-0 overflow-hidden" style={{ background: colors().background }}>
-        <Show when={props.view.cut()}>
+        <Show when={props.view.isPlaced()}>
           <svg
             class="absolute inset-0 w-full h-full select-none touch-none cursor-grab active:cursor-grabbing"
             onPointerDown={handlePointerDown}
@@ -324,9 +388,24 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
                   />
                 )}
               </Index>
+              <Show when={props.view.route()}>
+                {(route) => (
+                  <SideViewRouteProfile
+                    path={route().path}
+                    color={route().entry.color}
+                    xOf={xOf}
+                    yOf={yOf}
+                    plot={{ left: MARGIN.left, right: rightEdge(), top: MARGIN.top, bottom: bottomEdge() }}
+                    widthOf={(text) => widthOf(text)}
+                    labels={shapes().map((shape) => shape.label)}
+                    textColor={colors().text}
+                    haloColor={colors().background}
+                  />
+                )}
+              </Show>
               <line
-                x1={xOf(0)}
-                x2={xOf(0)}
+                x1={xOf(props.view.centerNm())}
+                x2={xOf(props.view.centerNm())}
                 y1={MARGIN.top}
                 y2={bottomEdge()}
                 stroke={colors().text}
@@ -378,7 +457,7 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
           </svg>
 
           {/* The same letters as at the ends of the line on the map. */}
-          <For each={['L', 'R']}>
+          <For each={props.view.route() ? [] : ['L', 'R']}>
             {(side) => (
               <div
                 class="absolute flex items-center justify-center w-6 h-6 rounded-full border-2 border-white bg-gray-900 text-xs font-bold pointer-events-none"
@@ -406,10 +485,7 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
                     : { bottom: `${size().height - at().y + 12}px` }),
                 }}
               >
-                <div>
-                  {(Math.round(at().alt) * 100).toLocaleString('en-US')} ft, {formatNm(Math.abs(at().nm))}{' '}
-                  {at().nm < 0 ? 'left' : 'right'}
-                </div>
+                <For each={hoverText(at().alt, at().nm)}>{(line) => <div>{line}</div>}</For>
                 <For each={at().blocks}>
                   {(block) => (
                     <div class="flex gap-3">

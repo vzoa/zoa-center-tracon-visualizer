@@ -123,6 +123,7 @@ export const buildSequenceGeometry = (
       if (isRunwayThreshold(point) && hasCoords(point)) {
         const vertex: LineVertex = {
           coord: [point.longitude, point.latitude],
+          name: point.identifier ?? undefined,
           altitude: runwayAltitude(point, elevation),
         };
         currentVertices.push(vertex);
@@ -187,7 +188,7 @@ export const buildSequenceGeometry = (
     if (!hasCoords(point)) continue;
 
     const coord: [number, number] = [point.longitude, point.latitude];
-    const vertex: LineVertex = { coord, altitude: publishedLimits(point) };
+    const vertex: LineVertex = { coord, name: point.identifier ?? undefined, altitude: publishedLimits(point) };
 
     if (dashOrigin) {
       lineSegments.push({ vertices: [{ coord: dashOrigin }, vertex], dashed: true });
