@@ -49,6 +49,15 @@ const displayedCenterPolygons = (
   return polygons.filter((p) => displayed.has(owners.get(p.sector) ?? p.sector));
 };
 
+/** The TRACON polygons of each area's selected config, checked or not. */
+const traconPolygonsInConfig = (polygons: TraconPolygon[], store: AppDisplayState): TraconPolygon[] => {
+  const configs = new Map(store.areaDisplayStates.map((a) => [a.name, a.selectedConfig]));
+  return polygons.filter((p) => {
+    const config = configs.get(p.area);
+    return config !== undefined && p.configs.includes(config);
+  });
+};
+
 /** The same for TRACON. A polygon shows in its own area's selected config, whichever area its parent is in. */
 export const displayedTraconPolygons = (
   polygons: TraconPolygon[],
@@ -58,11 +67,7 @@ export const displayedTraconPolygons = (
   const displayed = new Set<string>(
     store.areaDisplayStates.flatMap((a) => a.sectors.filter((s) => s.isDisplayed).map((s) => s.name)),
   );
-  const configs = new Map(store.areaDisplayStates.map((a) => [a.name, a.selectedConfig]));
-  return polygons.filter((p) => {
-    const config = configs.get(p.area);
-    return config !== undefined && p.configs.includes(config) && displayed.has(owners.get(p.sector) ?? p.sector);
-  });
+  return traconPolygonsInConfig(polygons, store).filter((p) => displayed.has(owners.get(p.sector) ?? p.sector));
 };
 
 /** The polygons of all checked sectors while `wanted`. Empty until the sector shapes are loaded. */
@@ -108,4 +113,35 @@ export function createCenterMap(
     const v = view();
     return isCenterView(v) && shapes() ? buildCenterMap(v, displayedPolygons(), owners()) : undefined;
   });
+}
+
+/** The sectors for the side view. */
+export interface SideViewSectors {
+  /** The polygons of all checked sectors. */
+  displayed: Accessor<SectorPolygon[]>;
+  /** All TRACON airspace, also of unchecked sectors. */
+  traconAirspace: Accessor<SectorPolygon[]>;
+  isLoaded: Accessor<boolean>;
+}
+
+/** Both are empty until the sector shapes are loaded, which starts when `wanted` turns true. */
+export function createSideViewSectors(
+  wanted: Accessor<boolean>,
+  store: AppDisplayState,
+  centerOwners: Accessor<ReadonlyMap<string, string>>,
+  traconOwners: Accessor<ReadonlyMap<string, string>>,
+): SideViewSectors {
+  const center = createShapes(wanted, loadCenterPolygons);
+  const tracon = createShapes(wanted, loadTraconPolygons);
+  const isLoaded = () => center() !== undefined && tracon() !== undefined;
+  const whenLoaded = (polygons: () => SectorPolygon[]) =>
+    createMemo<SectorPolygon[]>(() => (wanted() && isLoaded() ? polygons() : []), [], { equals: samePolygons });
+  return {
+    displayed: whenLoaded(() => [
+      ...displayedCenterPolygons(center()!, store, centerOwners()),
+      ...displayedTraconPolygons(tracon()!, store, traconOwners()),
+    ]),
+    traconAirspace: whenLoaded(() => traconPolygonsInConfig(tracon()!, store)),
+    isLoaded,
+  };
 }

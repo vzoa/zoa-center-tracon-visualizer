@@ -66,7 +66,10 @@ export const traconCeilingOf = (features: readonly GeoJSONFeature[]): number =>
  * (Where a TRACON leaves airspace open below or between its shelves, the center sectors
  * overhead start at FL200 or higher, so one ceiling is enough.)
  */
-const aboveTracon = (hit: Hit, traconCeiling: number): Hit | null => {
+export const aboveTracon = <T extends Pick<Hit, 'sector' | 'minAlt' | 'maxAlt'>>(
+  hit: T,
+  traconCeiling: number,
+): T | null => {
   if (!CENTER_SECTOR_NAMES.has(hit.sector)) return hit;
   if (hit.maxAlt <= traconCeiling) return null;
   return { ...hit, minAlt: Math.max(hit.minAlt, traconCeiling) };
