@@ -2,16 +2,11 @@ import { Component, createSignal, For, Show } from 'solid-js';
 import { RemoveAllButton } from '~/components/RemoveAllButton';
 import { RetryButton } from '~/components/RetryButton';
 import { Checkbox } from '~/components/ui-core/Checkbox';
-import { AirportSection } from '~/lib/types';
-import { AirportSections, SUBSECTION_ORDER } from '~/lib/useAirportSections';
+import { AirportSections, hasProblem, SUBSECTION_ORDER } from '~/lib/useAirportSections';
 
 interface AirportProceduresProps {
   airports: AirportSections;
 }
-
-/** Something is missing, but not everything: then `error` says so. */
-const isIncomplete = (section: AirportSection): boolean =>
-  section.infoFailed || SUBSECTION_ORDER.some(({ key }) => section.subsections[key].loadFailed);
 
 export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
   const [airportInput, setAirportInput] = createSignal('');
@@ -111,26 +106,26 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                 <Show when={section.isLoading}>
                   <p class="text-slate-400">Loading…</p>
                 </Show>
-                <Show when={!section.isLoading && (section.error || isIncomplete(section))}>
+                <Show when={!section.isLoading && hasProblem(section)}>
                   <p class="text-red-400">{section.error ?? 'Could not load everything.'}</p>
-                  <RetryButton label={section.id} onClick={() => props.airports.retry(section.id)} />
-                </Show>
-                <For each={section.notices}>{(notice) => <p class="text-amber-300">{notice}</p>}</For>
-              </div>
-              <Show when={section.isExpanded && section.isLoaded}>
-                <div class="mt-3 space-y-2 pl-4">
                   <Show when={section.infoFailed}>
-                    <p class="text-red-400 text-xs">
+                    <p class="text-red-400">
                       Could not load the magnetic variation and the elevation, so headings and curved legs are
                       drawn in the wrong direction. In 3D, SIDs start at 0 ft, and STARs without altitudes stay at
                       cruise.
                     </p>
                   </Show>
                   <Show when={section.runwaysFailed}>
-                    <p class="text-red-400 text-xs">
+                    <p class="text-red-400">
                       Could not load the runway positions, so SIDs are drawn without their legs from the runway.
                     </p>
                   </Show>
+                  <RetryButton label={section.id} onClick={() => props.airports.retry(section.id)} />
+                </Show>
+                <For each={section.notices}>{(notice) => <p class="text-amber-300">{notice}</p>}</For>
+              </div>
+              <Show when={section.isExpanded && section.isLoaded}>
+                <div class="mt-3 space-y-2 pl-4">
                   <For each={SUBSECTION_ORDER}>
                     {(sub) => {
                       const subsection = section.subsections[sub.key];

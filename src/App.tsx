@@ -543,8 +543,7 @@ const App: Component = () => {
   let routeBuildCounter = displayedRoutes().length;
 
   /** Adds a route to the list, or puts it in the place of `replaced`, with its color, cruise altitude and side view. */
-  const putRoute = (route: Route, replaced?: DisplayedRoute) => {
-    const buildNumber = ++routeBuildCounter;
+  const putRoute = (route: Route, buildNumber: number, replaced?: DisplayedRoute) => {
     const added: DisplayedRoute = {
       id: `route-${buildNumber}`,
       buildNumber,
@@ -573,18 +572,20 @@ const App: Component = () => {
       };
     }
     runIfDev(() => console.log('[route] add', input));
+    const buildNumber = ++routeBuildCounter;
     const route = await buildRoute(input);
     runIfDev(() => console.log('[route] resolved', route));
     // The user removed it in the meantime.
     if (retried && !displayedRoutes().includes(retried)) return { added: false, errors: [] };
     if (!isDrawable(route)) return { added: false, errors: route.errors };
-    putRoute(route, retried);
+    putRoute(route, buildNumber, retried);
     return { added: true, errors: route.errors };
   };
 
   /** Builds a route of the list again, or for the first time when it was saved. */
   const loadRoute = async (entry: DisplayedRoute) => {
     setLoadingRoutes(entry.id, true);
+    const buildNumber = ++routeBuildCounter;
     const route = await buildRoute(entry.route).catch((err) => {
       console.error('[route] build failed', err);
       return failedRoute(entry.route);
@@ -592,7 +593,7 @@ const App: Component = () => {
     batch(() => {
       setLoadingRoutes(entry.id, undefined);
       // Otherwise the user removed it in the meantime.
-      if (displayedRoutes().includes(entry)) putRoute(route, entry);
+      if (displayedRoutes().includes(entry)) putRoute(route, buildNumber, entry);
     });
   };
   displayedRoutes().forEach(loadRoute);
