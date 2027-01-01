@@ -1,12 +1,12 @@
 import { Component } from 'solid-js';
 import { MenuDropdown } from './MenuDropdown';
 import { AirportProcedures } from './AirportProcedures';
-import { Procedure } from '~/lib/types';
+import { AirportSections } from '~/lib/useAirportSections';
 
 interface ProceduresDropdownProps {
   isOpen: boolean;
   onClose: () => void;
-  onProcedureToggle: (procedure: Procedure, isDisplayed: boolean) => void;
+  airports: AirportSections;
 }
 
 export const ProceduresDropdown: Component<ProceduresDropdownProps> = (props) => (
@@ -17,6 +17,6 @@ export const ProceduresDropdown: Component<ProceduresDropdownProps> = (props) =>
     height="h-[40vh]"
     toggleDataAttr="data-procedures-toggle"
   >
-    <AirportProcedures onProcedureToggle={props.onProcedureToggle} />
+    <AirportProcedures airports={props.airports} />
   </MenuDropdown>
 );

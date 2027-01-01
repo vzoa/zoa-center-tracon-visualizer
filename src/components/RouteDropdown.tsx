@@ -8,7 +8,9 @@ interface RouteDropdownProps {
   onClose: () => void;
   routes: DisplayedRoute[];
   onRouteAdd: (input: RouteInput) => Promise<RouteAddResult>;
+  onRouteRetry: (id: string) => void;
   onRouteRemove: (id: string) => void;
+  isRouteLoading: (id: string) => boolean;
   cruiseOf: (routeId: string) => number;
   onCruiseChange: (routeId: string, feet: number | null) => void;
   sideViewRouteId: string | null;
@@ -26,7 +28,9 @@ export const RouteDropdown: Component<RouteDropdownProps> = (props) => (
     <RoutePanel
       routes={props.routes}
       onAdd={props.onRouteAdd}
+      onRetry={props.onRouteRetry}
       onRemove={props.onRouteRemove}
+      isRouteLoading={props.isRouteLoading}
       cruiseOf={props.cruiseOf}
       onCruiseChange={props.onCruiseChange}
       sideViewRouteId={props.sideViewRouteId}

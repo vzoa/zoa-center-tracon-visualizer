@@ -314,11 +314,20 @@ export interface ProcedureSubsection {
   /** The request failed, so `items` is empty although the airport may have procedures. */
   loadFailed: boolean;
   items: ProcedureDisplayState[];
+  /** Identifiers of checked procedures that aren't in `items`, because those aren't loaded (yet). */
+  unloadedChecks: string[];
 }
 
 export interface AirportSection {
   id: string;
   isExpanded: boolean;
+  isLoading: boolean;
+  /** False until the procedures have loaded, at least partly. */
+  isLoaded: boolean;
+  /** Why nothing could be loaded. */
+  error: string | null;
+  /** Checked procedures that the nav data has replaced or withdrawn since the last visit. */
+  notices: string[];
   /** Magnetic courses are then drawn as if they were true. In 3D, SIDs start at 0 ft, and STARs without altitudes stay at cruise. */
   infoFailed: boolean;
   /** SIDs are then drawn without the legs from the runway: its position comes from the approaches. */

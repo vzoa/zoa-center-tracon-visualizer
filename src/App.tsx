@@ -34,7 +34,6 @@ import {
   PopupState,
   SectorCombination,
   Settings,
-  Procedure,
   TraconAirspaceConfig,
   TraconAirportConfig,
   TraconAreaPolys,
@@ -82,18 +81,20 @@ import {
 } from '~/lib/sectorCombinations';
 import { Combine } from 'lucide-solid';
 import { cn } from '~/lib/utils';
-import { Coord, DisplayedRoute, RouteAddResult, RouteInput } from '~/lib/routeTypes';
+import { Coord, DisplayedRoute, Route, RouteAddResult, RouteInput } from '~/lib/routeTypes';
 import { buildRoute } from '~/lib/routeBuilder';
 import { buildOverlayAltitudes, OverlayAltitudes } from '~/lib/altitudeProfile';
-import { isDrawable, isSameRoute, nextRouteColor } from '~/lib/displayedRoutes';
+import { failedRoute, isDrawable, isSameRoute, nextRouteColor, restoreRoutes } from '~/lib/displayedRoutes';
 import { procedureKey } from '~/lib/procedureGeojson';
 import { buildProcedureOverlays, buildRouteOverlay, Overlay, routeProcedures, uniqueOverlays } from '~/lib/overlay';
-import { DisplayedFix, FixCandidate } from '~/lib/fixesTypes';
+import { DisplayedFix } from '~/lib/fixesTypes';
+import { lookUpFix } from '~/lib/fixLookup';
 import { fixFeatureKey, fixKey, FixFeature } from '~/lib/mapGeometry';
-import { latLonTokenToFix, parseFixRadialDistance, resolveFixAllCandidates } from '~/lib/routeResolver';
 import { FRD_RE } from '~/lib/routeParser';
 import { runIfDev } from '~/lib/dev';
+import { parseSavedFixes, parseSavedRoutes, SavedFix, SavedRoute } from '~/lib/savedItems';
 import { baseMapStorage, mapStyleStorage } from '~/lib/savedMapSettings';
+import { useAirportSections } from '~/lib/useAirportSections';
 import {
   getURLStateParam,
   decodeStateFromURL,
@@ -276,12 +277,46 @@ const App: Component = () => {
     vis: false,
   });
 
-  const [displayedProcedures, setDisplayedProcedures] = createSignal<Procedure[]>([]);
   const [openMenu, setOpenMenu] = createSignal<OpenMenu>(null);
-  const [displayedFixes, setDisplayedFixes] = createSignal<DisplayedFix[]>([]);
-  const [displayedRoutes, setDisplayedRoutes] = createSignal<DisplayedRoute[]>([]);
+
+  // Saved airports, routes and fixes are in their lists from the start, and get their nav data later.
+  // So what can't be loaded stays in the list, and stays saved.
+  const airports = useAirportSections(storage);
+  const { displayedProcedures } = airports;
+
+  const [savedFixes, setSavedFixes] = makePersisted(createSignal<SavedFix[]>([]), {
+    name: 'fixes',
+    storage,
+    deserialize: parseSavedFixes,
+  });
+  const [displayedFixes, setDisplayedFixes] = createSignal<DisplayedFix[]>(
+    savedFixes().map(({ input }) => ({ input, candidates: [], isLoading: false, problem: null })),
+  );
+  createEffect(() => setSavedFixes(displayedFixes().map(({ input }) => ({ input }))));
+
+  const [savedRoutes, setSavedRoutes] = makePersisted(createSignal<SavedRoute[]>([]), {
+    name: 'routes',
+    storage,
+    deserialize: parseSavedRoutes,
+  });
+  const [displayedRoutes, setDisplayedRoutes] = createSignal<DisplayedRoute[]>(restoreRoutes(savedRoutes()));
   /** Cruise altitudes (feet) of the routes that don't use the default, by route id. For 3D and the side view. */
-  const [routeCruise, setRouteCruise] = createStore<Record<string, number | undefined>>({});
+  const [routeCruise, setRouteCruise] = createStore<Record<string, number | undefined>>(
+    Object.fromEntries(displayedRoutes().map((entry, i) => [entry.id, savedRoutes()[i].cruise])),
+  );
+  createEffect(() =>
+    setSavedRoutes(
+      displayedRoutes().map(({ id, color, route: { departure, destination, raw } }) => ({
+        departure,
+        destination,
+        raw,
+        color,
+        cruise: routeCruise[id],
+      })),
+    ),
+  );
+  /** By route id. Apart from the routes, because a new object there would mount the row and its layers again. */
+  const [loadingRoutes, setLoadingRoutes] = createStore<Record<string, boolean | undefined>>({});
   const cruiseOf = (routeId: string) => routeCruise[routeId] ?? settings.route.cruiseAltitude;
   const [is3D, setIs3D] = createSignal(false);
   // Low/High show the checked center sectors on that map, labelled; TRACON the checked TRACON
@@ -469,7 +504,11 @@ const App: Component = () => {
     else setCursor('grab');
   });
 
-  const routesByBuild = createMemo(() => [...displayedRoutes()].sort((a, b) => a.buildNumber - b.buildNumber));
+  const routesByBuild = createMemo(() =>
+    displayedRoutes()
+      .filter((entry) => isDrawable(entry.route))
+      .sort((a, b) => a.buildNumber - b.buildNumber),
+  );
 
   // Stack order (Mapbox adds in mount order; later paints on top):
   //   1. Route line overlays (bottom), the last built on top. In list order, a
@@ -501,23 +540,33 @@ const App: Component = () => {
   );
   const sectorsIn3D = createDisplayedPolygons(() => is3D() && overlays().length > 0, allStore, centerOwners, traconOwners);
 
-  const handleProcedureToggle = (procedure: Procedure, isDisplayed: boolean) => {
-    const key = procedureKey(procedure);
-    setDisplayedProcedures((prev) => {
-      if (isDisplayed) {
-        if (prev.some((p) => procedureKey(p) === key)) return prev;
-        return [...prev, procedure];
+  let routeBuildCounter = displayedRoutes().length;
+
+  /** Adds a route to the list, or puts it in the place of `replaced`, with its color, cruise altitude and side view. */
+  const putRoute = (route: Route, replaced?: DisplayedRoute) => {
+    const buildNumber = ++routeBuildCounter;
+    const added: DisplayedRoute = {
+      id: `route-${buildNumber}`,
+      buildNumber,
+      color: replaced?.color ?? nextRouteColor(displayedRoutes()),
+      route,
+    };
+    batch(() => {
+      if (replaced) {
+        setRouteCruise(added.id, routeCruise[replaced.id]);
+        if (isDrawable(route)) sideView.replaceRoute(replaced.id, added.id);
+        else if (sideView.route()?.entry.id === replaced.id) sideView.close();
       }
-      return prev.filter((p) => procedureKey(p) !== key);
+      setDisplayedRoutes((prev) =>
+        replaced ? prev.map((entry) => (entry === replaced ? added : entry)) : [...prev, added],
+      );
     });
   };
-
-  let routeBuildCounter = 0;
 
   const handleRouteAdd = async (input: RouteInput): Promise<RouteAddResult> => {
     // A route with problems can be added again, because loading the nav data may have failed.
     const retried = displayedRoutes().find((entry) => isSameRoute(entry.route, input));
-    if (retried && retried.route.errors.length === 0) {
+    if (retried && (retried.route.errors.length === 0 || loadingRoutes[retried.id])) {
       return {
         added: false,
         errors: [{ token: `${input.departure} to ${input.destination}`, reason: 'Already added' }],
@@ -529,25 +578,26 @@ const App: Component = () => {
     // The user removed it in the meantime.
     if (retried && !displayedRoutes().includes(retried)) return { added: false, errors: [] };
     if (!isDrawable(route)) return { added: false, errors: route.errors };
-
-    const buildNumber = ++routeBuildCounter;
-    const added: DisplayedRoute = {
-      id: `route-${buildNumber}`,
-      buildNumber,
-      color: retried?.color ?? nextRouteColor(displayedRoutes()),
-      route,
-    };
-    batch(() => {
-      if (retried) {
-        setRouteCruise(added.id, routeCruise[retried.id]);
-        sideView.replaceRoute(retried.id, added.id);
-      }
-      setDisplayedRoutes((prev) =>
-        retried ? prev.map((entry) => (entry === retried ? added : entry)) : [...prev, added],
-      );
-    });
+    putRoute(route, retried);
     return { added: true, errors: route.errors };
   };
+
+  /** Builds a route of the list again, or for the first time when it was saved. */
+  const loadRoute = async (entry: DisplayedRoute) => {
+    setLoadingRoutes(entry.id, true);
+    const route = await buildRoute(entry.route).catch((err) => {
+      console.error('[route] build failed', err);
+      return failedRoute(entry.route);
+    });
+    batch(() => {
+      setLoadingRoutes(entry.id, undefined);
+      // Otherwise the user removed it in the meantime.
+      if (displayedRoutes().includes(entry)) putRoute(route, entry);
+    });
+  };
+  displayedRoutes().forEach(loadRoute);
+
+  const handleRouteRetry = (id: string) => displayedRoutes().filter((entry) => entry.id === id).forEach(loadRoute);
 
   const handleRouteRemove = (id: string) => {
     if (sideView.route()?.entry.id === id) sideView.close();
@@ -562,43 +612,37 @@ const App: Component = () => {
     return { lon: (obj.lng ?? obj.lon ?? 0) as number, lat: obj.lat };
   };
 
-  let fixIdCounter = 0;
-
   const handleFixAdd = async (rawInput: string): Promise<string | null> => {
-    const upper = rawInput.trim().toUpperCase();
-    if (!upper) return 'Enter a fix, FRD, or lat/lon';
-    if (displayedFixes().some((f) => f.input === upper)) return 'Already added';
+    const input = rawInput.trim().toUpperCase();
+    if (!input) return 'Enter a fix, FRD, or lat/lon';
+    if (displayedFixes().some((f) => f.input === input)) return 'Already added';
 
-    const ll = latLonTokenToFix(upper);
-    if (ll) {
-      appendFix(upper, 'latlon', [{ identifier: ll.identifier, lat: ll.lat, lon: ll.lon }]);
-      return null;
-    }
-
-    if (FRD_RE.test(upper)) {
-      const frd = await parseFixRadialDistance(upper, mapCenter());
-      if (!frd) return 'Could not resolve FRD';
-      appendFix(upper, 'frd', [{ identifier: frd.identifier, lat: frd.lat, lon: frd.lon }]);
-      return null;
-    }
-
-    const candidates = await resolveFixAllCandidates(upper);
-    if (candidates.length === 0) return 'Fix not found';
-    appendFix(
-      upper,
-      'fix',
-      candidates.map((c) => ({ identifier: c.identifier, lat: c.lat, lon: c.lon })),
-    );
+    const candidates = await lookUpFix(input, mapCenter());
+    if (candidates.length === 0) return FRD_RE.test(input) ? 'Could not resolve FRD' : 'Fix not found';
+    setDisplayedFixes((prev) => [...prev, { input, candidates, isLoading: false, problem: null }]);
     return null;
   };
 
-  const appendFix = (input: string, kind: DisplayedFix['kind'], candidates: FixCandidate[]) => {
-    const entry: DisplayedFix = { id: `fix-${++fixIdCounter}`, input, kind, candidates };
-    setDisplayedFixes((prev) => [...prev, entry]);
+  /** Looks up a fix of the list again, or for the first time when it was saved. */
+  const loadFix = async ({ input }: DisplayedFix) => {
+    // Does nothing when the user has removed it in the meantime.
+    const update = (change: Partial<DisplayedFix>) =>
+      setDisplayedFixes((prev) => prev.map((f) => (f.input === input ? { ...f, ...change } : f)));
+    update({ isLoading: true, problem: null });
+    try {
+      const candidates = await lookUpFix(input, mapCenter());
+      update({ candidates, isLoading: false, problem: candidates.length === 0 ? 'Not found' : null });
+    } catch (err) {
+      console.error('[fixes] lookup failed', err);
+      update({ isLoading: false, problem: 'Failed' });
+    }
   };
+  displayedFixes().forEach(loadFix);
 
-  const handleFixRemove = (id: string) => {
-    setDisplayedFixes((prev) => prev.filter((f) => f.id !== id));
+  const handleFixRetry = (input: string) => displayedFixes().filter((f) => f.input === input).forEach(loadFix);
+
+  const handleFixRemove = (input: string) => {
+    setDisplayedFixes((prev) => prev.filter((f) => f.input !== input));
   };
 
   // Fixes already drawn by procedure/route fix sources, used to suppress
@@ -1045,10 +1089,12 @@ const App: Component = () => {
           <TopMenuBar
             openMenu={openMenu()}
             setOpenMenu={setOpenMenu}
-            onProcedureToggle={handleProcedureToggle}
+            airports={airports}
             routes={displayedRoutes()}
             onRouteAdd={handleRouteAdd}
+            onRouteRetry={handleRouteRetry}
             onRouteRemove={handleRouteRemove}
+            isRouteLoading={(id) => loadingRoutes[id] ?? false}
             cruiseOf={cruiseOf}
             onCruiseChange={(id, feet) => setRouteCruise(id, feet ?? undefined)}
             sideViewRouteId={sideView.route()?.entry.id ?? null}
@@ -1057,6 +1103,7 @@ const App: Component = () => {
             }
             fixes={displayedFixes()}
             onFixAdd={handleFixAdd}
+            onFixRetry={handleFixRetry}
             onFixRemove={handleFixRemove}
           >
             <SettingsDialog settings={settings} setSettings={setSettings} />

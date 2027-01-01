@@ -19,7 +19,7 @@ This application combines the Oakland Center (ZOA) and TRACON airspace visualize
 - Side view - a vertical slice through the checked sectors at any point and angle, or along a route
 - Shareable URLs - copy a link that restores your current sector and configuration state
 - Embeddable maps - a link that shows only a labelled Low, High or TRACON map, for use on a website
-- Persistent state saved to browser localStorage
+- Persistent state saved to browser localStorage, including airports, checked procedures, routes and fixes
 - SolidJS-powered interface with TailwindCSS styling
 
 ## Installation
