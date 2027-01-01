@@ -146,7 +146,7 @@ export const parseFixRadialDistance = async (
   const distance = Number(distStr);
   // navaid radials are magnetic-relative to the navaid's variation, but the
   // API doesn't expose per-navaid variation; v1 treats radial as true (small
-  // angular error, documented in CLAUDE.md).
+  // angular error).
   const dest = destinationPoint(fix.lat, fix.lon, radial, distance);
   if (!isValidCoord(dest.latitude, dest.longitude)) return null;
   return {

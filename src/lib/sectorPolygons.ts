@@ -58,8 +58,8 @@ const loadOnce = <T>(load: () => Promise<T>) => {
 };
 
 /*
- * The GeoJSON files are bundled as URLs that Mapbox loads itself; the altitude views need the
- * shapes too, so each facility's are fetched the first time one of its views is picked.
+ * The GeoJSON files are bundled as URLs that Mapbox loads itself. The labelled views, the side view
+ * and 3D overlays need the shapes too. Each facility's are fetched when the first of these needs them.
  */
 
 /** Every center sector polygon with its altitudes. */

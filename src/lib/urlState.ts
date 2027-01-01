@@ -25,7 +25,8 @@ import {
 } from '~/lib/sectorCombinations';
 
 /**
- * The state in a link, as decodeStateFromURL returns it. Values that are missing are the defaults.
+ * The state in a link, as decodeStateFromURL returns it. Values that are missing are the defaults,
+ * except the top-level configs: the recipient's own stay.
  * New links are bit-packed (see encodeStateToURL). Links made before that are this structure as
  * JSON, and keep working.
  *
@@ -33,14 +34,14 @@ import {
  * - c: { areaIdx: { sectorIdx: [displayed, color?] } } - center sectors
  * - t: { areaIdx: { sectorIdx: [displayed, color?] } } - tracon sectors
  * - tc: { areaIdx: configString } - tracon area selectedConfigs (only non-defaults)
- * - bc, sc, oc, jc: top-level configs (only if different from defaults)
+ * - bc, sc, oc, jc: top-level configs (in JSON links only if different from the defaults)
  * - cb: { parentSector: [memberSector, ...] } - combined center sectors, by sector name
  * - tb: { parentSector: [memberSector, ...] } - combined TRACON sectors, by sector name
  *
  * Embed links only (a share link leaves the recipient's own map settings alone):
- * - ms: map style label (only if not the default style)
- * - bm: names of the checked base maps (only if different from the default ones)
- * - nr: 'magnetic' (only if magnetic north is up)
+ * - ms: map style label
+ * - bm: names of the checked base maps
+ * - nr: north reference ('true' or 'magnetic')
  */
 interface CompactSectorState {
   c?: Record<number, Record<number, [number, string?]>>; // center
@@ -508,13 +509,13 @@ export function decodeStateFromURL(
 
 /**
  * Extract top-level config values from decoded URL state.
- * Validates config values and returns defaults for missing/invalid values.
+ * Leaves out missing and invalid values.
  */
 export function getURLConfigState(urlState: CompactSectorState | null): URLConfigState {
   if (!urlState) return {};
 
-  // Only return configs that are present and valid in the URL state
-  // Missing configs mean "use default" (delta compression)
+  // Only return configs that are present and valid in the URL state.
+  // For the others, the recipient's own stay. Only JSON links leave any out.
   const result: URLConfigState = {};
 
   if (urlState.bc !== undefined && isValidTraconAirspaceConfig(urlState.bc)) {

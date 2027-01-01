@@ -7,10 +7,11 @@ import { BASE_MAPS } from '~/lib/config';
  * Must be rendered inside <MapGL>.
  *
  * Uses 'idle' to check for layers needing color updates, but only
- * runs the actual paint logic when an external style change has
- * occurred (style switch, layer add/remove). Ignores styledata
- * events caused by our own setPaintProperty calls to avoid a
- * feedback loop.
+ * runs the actual paint logic after a style change (style switch,
+ * layer add/remove). Our own setPaintProperty calls count as one too:
+ * Mapbox sends their styledata event in a later render, so `applying`
+ * doesn't catch it. The extra run ends there, because Mapbox ignores
+ * a value that is already set.
  */
 export const BaseMapColorSync: Component<{ isDark: boolean }> = (props) => {
   const [ctx] = useMapContext();
@@ -63,8 +64,7 @@ export const BaseMapColorSync: Component<{ isDark: boolean }> = (props) => {
       if (!applying) dirty = true;
     };
 
-    // Mark dirty on structural style changes (addLayer, removeLayer, setStyle)
-    // but not from our own setPaintProperty calls
+    // Mark dirty on style changes (addLayer, removeLayer, setStyle, setPaintProperty)
     ctx.map.on('styledata', markDirty);
 
     // Check on idle — cheap no-op when not dirty

@@ -53,7 +53,7 @@ export function getFillExtrusionPaint(color: string, isDisplayed: boolean) {
     'fill-extrusion-color': getLayerColor(color, isDisplayed),
     'fill-extrusion-height': ['*', ['min', ['get', 'maxAlt'], MAX_ALT_VALUE], ALTITUDE_SCALE],
     'fill-extrusion-base': ['*', ['get', 'minAlt'], ALTITUDE_SCALE],
-    // Hidden layers keep opacity 1.0 so queryRenderedFeatures still hits them (for "show unchecked sectors" popup)
+    // Hidden layers have a transparent color. The 1.0 was for the hover popup, which is off in 3D now.
     'fill-extrusion-opacity': isDisplayed ? 0.5 : 1.0,
     'fill-extrusion-color-transition': {
       duration: 0,

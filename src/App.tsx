@@ -249,8 +249,9 @@ const App: Component = () => {
     setAllStore(urlDisplayState);
   }
 
-  // Combined sectors live apart from the per-sector display state, so un-combining restores
-  // each sector's own color and visibility. A share link replaces the stored ones (a link
+  // Combined sectors are kept apart from the per-sector display state, so un-combining restores
+  // each sector's own color and visibility. (The preset buttons of the combine panel do change the
+  // visibility, see `applyTraconCombinations`.) A share link replaces the stored ones (a link
   // without combinations for a facility clears them, like it resets sectors to defaults).
   const urlCombinations = decodedURLState ? getURLCombinations(decodedURLState) : null;
   const [centerCombinations, setCenterCombinations] = makePersisted(createSignal<SectorCombination[]>([]), {

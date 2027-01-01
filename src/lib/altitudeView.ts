@@ -66,7 +66,7 @@ export interface AltitudeLabelOptions {
 
 /** Center sectors are 5 NM or more across inside; slivers between them are far thinner. */
 export const CENTER_LABEL_OPTIONS: AltitudeLabelOptions = { minRadiusNm: 1, precisionDeg: 0.005 };
-/** The thinnest TRACON shelf is about 0.4 NM inside; slivers between TRACON outlines stay under 0.05 NM. */
+/** The thinnest TRACON shelf is about 0.4 NM inside. Slivers are up to 0.09 NM, and one in the SJCE and OAKE configs is 0.15 NM. */
 export const TRACON_LABEL_OPTIONS: AltitudeLabelOptions = { minRadiusNm: 0.2, precisionDeg: 0.0005 };
 
 const NM_PER_DEGREE = 60;

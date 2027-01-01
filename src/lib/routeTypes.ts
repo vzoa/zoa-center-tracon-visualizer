@@ -42,8 +42,8 @@ export interface Route {
   sidTransition: string | null;
   starTransition: string | null;
   // Null when the SID is radar-vectors-only (no published exit fix) or the
-  // STAR has no published entry fix; the builder bridges via the departure
-  // airport in those cases.
+  // STAR has no published entry fix. Without an exit fix, the route line starts
+  // at the departure airport. Without an entry fix, no line goes to the STAR.
   sidExitFix: RouteFix | null;
   starEntryFix: RouteFix | null;
   errors: RouteError[];
