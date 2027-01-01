@@ -1,6 +1,7 @@
 import { makePersisted } from '@solid-primitives/storage';
 import {
   Accessor,
+  batch,
   Component,
   createEffect,
   createMemo,
@@ -45,6 +46,7 @@ import { MapReset, sameAngles } from '~/components/MapReset';
 import { SegmentedToggleButton } from '~/components/SegmentedToggleButton';
 import { SideViewLine } from '~/components/SideViewLine';
 import { SideViewPanel } from '~/components/SideViewPanel';
+import { SideViewRouteMarkers } from '~/components/SideViewRouteMarkers';
 import { useSideView } from '~/lib/useSideView';
 
 // Mapbox
@@ -278,8 +280,9 @@ const App: Component = () => {
   const [openMenu, setOpenMenu] = createSignal<OpenMenu>(null);
   const [displayedFixes, setDisplayedFixes] = createSignal<DisplayedFix[]>([]);
   const [displayedRoutes, setDisplayedRoutes] = createSignal<DisplayedRoute[]>([]);
-  /** Cruise altitudes (feet) of the routes that don't use the default, by route id. Only for 3D. */
+  /** Cruise altitudes (feet) of the routes that don't use the default, by route id. For 3D and the side view. */
   const [routeCruise, setRouteCruise] = createStore<Record<string, number | undefined>>({});
+  const cruiseOf = (routeId: string) => routeCruise[routeId] ?? settings.route.cruiseAltitude;
   const [is3D, setIs3D] = createSignal(false);
   // Low/High show the checked center sectors on that map, labelled; TRACON the checked TRACON
   // sectors. Session-only, like 3D.
@@ -388,6 +391,8 @@ const App: Component = () => {
     centerOwners,
     traconOwners,
     owners: sectorOwners,
+    routes: displayedRoutes,
+    altitudesOf: (entry) => buildOverlayAltitudes([entry], [], cruiseOf, settings.route.cruiseAltitude),
     map: () => map,
     centerMapOn: ({ lat, lon }) => moveCamera({ center: [lon, lat] }),
   });
@@ -460,7 +465,7 @@ const App: Component = () => {
   };
 
   createEffect(() => {
-    if (popup.vis || (sideView.isOpen() && !sideView.cut())) setCursor('crosshair');
+    if (popup.vis || (sideView.isOpen() && !sideView.route() && !sideView.cut())) setCursor('crosshair');
     else setCursor('grab');
   });
 
@@ -488,7 +493,6 @@ const App: Component = () => {
     return [...routes.map(buildRouteOverlay), ...routeProcOverlays, ...userOverlays];
   });
 
-  const cruiseOf = (routeId: string) => routeCruise[routeId] ?? settings.route.cruiseAltitude;
   // Read only in 3D.
   const overlayAltitudes = createMemo<Map<Overlay, OverlayAltitudes>>(() =>
     is3D()
@@ -533,14 +537,20 @@ const App: Component = () => {
       color: retried?.color ?? nextRouteColor(displayedRoutes()),
       route,
     };
-    if (retried) setRouteCruise(added.id, routeCruise[retried.id]);
-    setDisplayedRoutes((prev) =>
-      retried ? prev.map((entry) => (entry === retried ? added : entry)) : [...prev, added],
-    );
+    batch(() => {
+      if (retried) {
+        setRouteCruise(added.id, routeCruise[retried.id]);
+        sideView.replaceRoute(retried.id, added.id);
+      }
+      setDisplayedRoutes((prev) =>
+        retried ? prev.map((entry) => (entry === retried ? added : entry)) : [...prev, added],
+      );
+    });
     return { added: true, errors: route.errors };
   };
 
   const handleRouteRemove = (id: string) => {
+    if (sideView.route()?.entry.id === id) sideView.close();
     setRouteCruise(id, undefined);
     setDisplayedRoutes((prev) => prev.filter((entry) => entry.id !== id));
   };
@@ -1041,6 +1051,10 @@ const App: Component = () => {
             onRouteRemove={handleRouteRemove}
             cruiseOf={cruiseOf}
             onCruiseChange={(id, feet) => setRouteCruise(id, feet ?? undefined)}
+            sideViewRouteId={sideView.route()?.entry.id ?? null}
+            onSideViewToggle={(id) =>
+              sideView.route()?.entry.id === id ? sideView.close() : sideView.openRoute(id)
+            }
             fixes={displayedFixes()}
             onFixAdd={handleFixAdd}
             onFixRemove={handleFixRemove}
@@ -1199,6 +1213,15 @@ const App: Component = () => {
                     widthNm={sideView.widthNm()}
                     hoverNm={sideView.hoverNm()}
                     onChange={sideView.setCut}
+                  />
+                )}
+              </Show>
+              <Show when={sideView.route()}>
+                {(route) => (
+                  <SideViewRouteMarkers
+                    route={route()}
+                    hoverNm={sideView.hoverNm()}
+                    onDrag={sideView.dragAlongRoute}
                   />
                 )}
               </Show>

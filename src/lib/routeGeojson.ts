@@ -38,8 +38,11 @@ export interface RouteGeometry {
 }
 
 export const buildRouteGeometry = (route: Route): RouteGeometry => {
-  const altitudeAt = (fix: RouteFix): LineVertex['altitude'] =>
-    fix.elevation === undefined ? NO_LIMITS : exactAltitude(fix.elevation);
+  const atFix = (coord: [number, number], { identifier, elevation }: RouteFix): LineVertex => ({
+    coord,
+    name: identifier,
+    altitude: elevation === undefined ? NO_LIMITS : exactAltitude(elevation),
+  });
   const lineSegments: LineSegment[] = [];
   const fixByKey = new Map<string, { fix: RouteFix; vertex: LineVertex }>();
   // SID exit / STAR entry fixes are labeled by the procedure renderer; exclude
@@ -67,8 +70,8 @@ export const buildRouteGeometry = (route: Route): RouteGeometry => {
       if (!isValidCoord(segment.to.lat, segment.to.lon)) continue;
       const coords = greatCircleCoords(segment.from.lat, segment.from.lon, segment.to.lat, segment.to.lon);
       const vertices: LineVertex[] = coords.map((coord) => ({ coord }));
-      vertices[0].altitude = altitudeAt(segment.from);
-      vertices[vertices.length - 1].altitude = altitudeAt(segment.to);
+      vertices[0] = atFix(coords[0], segment.from);
+      vertices[vertices.length - 1] = atFix(coords[coords.length - 1], segment.to);
       lineSegments.push({ vertices, dashed: segment.dashed === true });
       addFix(segment.from, vertices[0]);
       addFix(segment.to, vertices[vertices.length - 1]);
@@ -81,7 +84,7 @@ export const buildRouteGeometry = (route: Route): RouteGeometry => {
       for (const f of validFixes) {
         const previous = vertices[vertices.length - 1];
         const lon = previous ? continuousLon(f.lon, previous.coord[0]) : f.lon;
-        vertices.push({ coord: [lon, f.lat], altitude: altitudeAt(f) });
+        vertices.push(atFix([lon, f.lat], f));
       }
       lineSegments.push({ vertices, dashed: false });
       validFixes.forEach((f, i) => addFix(f, vertices[i]));

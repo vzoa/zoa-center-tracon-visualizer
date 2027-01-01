@@ -68,7 +68,7 @@ export const SettingsDialog: Component<SettingsProps> = (props) => {
             label="Default cruise altitude in feet"
             class="w-20 border-slate-400"
           />
-          <span class="ml-1.5">Routes in 3D: cruise altitude (ft), unless a route has its own</span>
+          <span class="ml-1.5">Routes: cruise altitude (ft) in 3D and the side view, unless a route has its own</span>
         </div>
       </DialogContent>
     </Dialog>

@@ -34,7 +34,7 @@ export interface Settings {
     expandCombinedSectors: boolean;
   };
   route: {
-    /** Feet. Each route can have its own instead. Only used in 3D. */
+    /** Feet. Each route can have its own instead. Only used in 3D and the side view. */
     cruiseAltitude: number;
   };
 }

@@ -3,12 +3,14 @@ import { EARTH_RADIUS_NM, mercatorY } from '~/lib/mapGeometry';
 import { aboveTracon } from '~/lib/popupRows';
 import { Coord } from '~/lib/routeTypes';
 import { compareSectorNames, mergeAltitudeBands } from '~/lib/sectorCombinations';
+import { clamp } from '~/lib/utils';
 
 /**
  * The side view: a vertical cut through the sectors, seen from the side.
  *
  * The cut follows a straight line on the map (constant bearing), like the edges of the sectors. So it
- * goes through exactly the sectors that the line on the map goes through.
+ * goes through exactly the sectors that the line on the map goes through. The side view of a route bends
+ * with it: it is a cut along each of its legs (see `lib/routePath.ts`).
  */
 
 /** The cut goes through `point`, at a right angle to the direction in which the user looks. */
@@ -40,9 +42,23 @@ export const rhumbPoint = ({ lat, lon }: Coord, bearing: number, nm: number): Co
   return { lat: toLat / RAD, lon: lon + turn / RAD };
 };
 
+/** The point at a fraction of the distance from one point to another, on the straight line on the map. */
+export const rhumbPointBetween = (from: Coord, to: Coord, fraction: number): Coord => {
+  const lat = from.lat + (to.lat - from.lat) * fraction;
+  const onMap = mercatorY(to.lat) - mercatorY(from.lat);
+  const along = Math.abs(onMap) > 1e-9 ? (mercatorY(lat) - mercatorY(from.lat)) / onMap : fraction;
+  return { lat, lon: from.lon + (to.lon - from.lon) * along };
+};
+
 /** The direction of the straight line on the map from one point to another, in degrees true. */
 export const rhumbBearing = (from: Coord, to: Coord): number =>
   normalizeHeading(Math.atan2((to.lon - from.lon) * RAD, mercatorY(to.lat) - mercatorY(from.lat)) / RAD);
+
+/** The length in NM of the straight line on the map between two points. */
+export const rhumbDistance = (from: Coord, to: Coord): number => {
+  const onMap = Math.hypot((to.lon - from.lon) * RAD, mercatorY(to.lat) - mercatorY(from.lat));
+  return onMap * EARTH_RADIUS_NM * shrinkage(from.lat * RAD, to.lat * RAD);
+};
 
 export const normalizeHeading = (degrees: number): number => ((degrees % 360) + 360) % 360;
 
@@ -60,6 +76,20 @@ export const turnRight = (cut: Cut, degrees: number): Cut => ({
   heading: normalizeHeading(cut.heading + degrees),
 });
 
+/** A straight piece of the side view, which is also straight on the map. */
+export interface Stretch {
+  start: Coord;
+  /** Degrees true. */
+  bearing: number;
+  /** Where `start` is on the horizontal axis of the side view, in NM. */
+  at: number;
+  /** NM. Without it, the stretch has no ends, also not at `start`. */
+  length?: number;
+}
+
+/** The whole cut. Its point is at 0 on the axis, right of it is positive. */
+export const stretchOf = (cut: Cut): Stretch => ({ start: cut.point, bearing: rightOf(cut), at: 0 });
+
 /** A sector polygon on the map (Mercator, in radians). */
 export interface ProjectedPolygon {
   polygon: SectorPolygon;
@@ -72,16 +102,16 @@ export const projectPolygons = (polygons: readonly SectorPolygon[]): ProjectedPo
     rings: polygon.rings.map((ring) => ring.map(([lon, lat]) => [lon * RAD, mercatorY(lat)])),
   }));
 
-/** Where the cut goes through a polygon, in NM from the point, right positive. */
+/** Where the side view goes through a polygon, in NM on its horizontal axis. */
 interface Span {
   polygon: SectorPolygon;
   from: number;
   to: number;
 }
 
-function spansOf({ polygon, rings }: ProjectedPolygon, cut: Cut): Span[] {
-  const [x0, y0] = [cut.point.lon * RAD, mercatorY(cut.point.lat)];
-  const [dx, dy] = [Math.sin(rightOf(cut) * RAD), Math.cos(rightOf(cut) * RAD)];
+function spansOf({ polygon, rings }: ProjectedPolygon, { start, bearing, at, length }: Stretch): Span[] {
+  const [x0, y0] = [start.lon * RAD, mercatorY(start.lat)];
+  const [dx, dy] = [Math.sin(bearing * RAD), Math.cos(bearing * RAD)];
   const crossings: number[] = [];
   for (const ring of rings) {
     for (let i = 0; i < ring.length; i++) {
@@ -94,20 +124,21 @@ function spansOf({ polygon, rings }: ProjectedPolygon, cut: Cut): Span[] {
       crossings.push((ax + (bx - ax) * t - x0) * dx + (ay + (by - ay) * t - y0) * dy);
     }
   }
-  const lat0 = cut.point.lat * RAD;
+  const lat0 = start.lat * RAD;
   const toNm = (onMap: number) => onMap * EARTH_RADIUS_NM * shrinkage(lat0, Math.atan(Math.sinh(y0 + onMap * dy)));
-  const sorted = crossings.sort((a, b) => a - b).map(toNm);
+  const ends = length === undefined ? [-Infinity, Infinity] : [0, length];
+  const sorted = crossings.sort((a, b) => a - b).map((onMap) => at + clamp(toNm(onMap), ends[0], ends[1]));
   return Array.from({ length: Math.floor(sorted.length / 2) }, (_, i) => ({
     polygon,
     from: sorted[2 * i],
     to: sorted[2 * i + 1],
-  }));
+  })).filter(({ from, to }) => from < to);
 }
 
 /** One sector's airspace in the side view. A combined sector is one `owner`. */
 export interface SliceBlock {
   owner: string;
-  /** NM from the point, right positive. */
+  /** NM on the horizontal axis. */
   from: number;
   to: number;
   /** Hundreds of feet. */
@@ -143,20 +174,22 @@ function withoutDips(tops: readonly number[], stops: readonly number[]): number[
 }
 
 /**
- * What the cut goes through, over its whole length.
+ * What the side view goes through, over its whole length. `stretches` in the order of the axis.
  *
  * Like in the hover popup, center sectors start at the top of the TRACON airspace below them
  * ({@link aboveTracon}). Pass all of that in `traconAirspace`, also of unchecked sectors. Stacked
  * polygons of one owner are one block where their altitudes meet.
  */
 export function sliceBlocks(
-  cut: Cut,
+  stretches: readonly Stretch[],
   sectors: readonly ProjectedPolygon[],
   traconAirspace: readonly ProjectedPolygon[],
   owners: ReadonlyMap<string, string>,
 ): SliceBlock[] {
-  const spans = sectors.flatMap((p) => spansOf(p, cut));
-  const traconSpans = traconAirspace.flatMap((p) => spansOf(p, cut));
+  const spansIn = (polygons: readonly ProjectedPolygon[]) =>
+    stretches.flatMap((stretch) => polygons.flatMap((p) => spansOf(p, stretch)));
+  const spans = spansIn(sectors);
+  const traconSpans = spansIn(traconAirspace);
   const stops = [...new Set([...spans, ...traconSpans].flatMap(({ from, to }) => [from, to]))].sort((a, b) => a - b);
   // Between two stops, the polygons are the same everywhere.
   const middles = stops.slice(1).map((stop, i) => (stops[i] + stop) / 2);

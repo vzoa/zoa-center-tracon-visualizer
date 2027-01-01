@@ -11,6 +11,8 @@ interface RouteDropdownProps {
   onRouteRemove: (id: string) => void;
   cruiseOf: (routeId: string) => number;
   onCruiseChange: (routeId: string, feet: number | null) => void;
+  sideViewRouteId: string | null;
+  onSideViewToggle: (routeId: string) => void;
 }
 
 export const RouteDropdown: Component<RouteDropdownProps> = (props) => (
@@ -27,6 +29,8 @@ export const RouteDropdown: Component<RouteDropdownProps> = (props) => (
       onRemove={props.onRouteRemove}
       cruiseOf={props.cruiseOf}
       onCruiseChange={props.onCruiseChange}
+      sideViewRouteId={props.sideViewRouteId}
+      onSideViewToggle={props.onSideViewToggle}
     />
   </MenuDropdown>
 );

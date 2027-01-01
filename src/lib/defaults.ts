@@ -16,7 +16,7 @@ export const PITCH_3D = 50;
 /** Extra bearing applied on top of the north reference when the map is in 3D mode. */
 export const BEARING_3D_OFFSET = -15;
 
-/** Cruise altitude of routes in 3D, in feet. */
+/** Cruise altitude of routes in 3D and the side view, in feet. */
 export const DEFAULT_CRUISE_ALTITUDE = 35000;
 export const MIN_CRUISE_ALTITUDE = 1000;
 export const MAX_CRUISE_ALTITUDE = MAX_ALT_VALUE * 100;

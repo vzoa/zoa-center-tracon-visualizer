@@ -306,6 +306,8 @@ export interface AltitudeLimits {
 /** A point of a line. */
 export interface LineVertex {
   coord: [number, number];
+  /** The fix or airport here. Also set where a line passes it again, unlike the labels on the map. */
+  name?: string;
   /**
    * What is known about the altitude here, for 3D: the limits published at a fix, or the elevation on
    * a runway and at an airport. Not set between fixes (great circles, arcs, arrow tips).

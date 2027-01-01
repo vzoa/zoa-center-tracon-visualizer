@@ -1,5 +1,5 @@
 import { Component, createSignal, onMount, Show } from 'solid-js';
-import { ChevronRight, X } from 'lucide-solid';
+import { ChartArea, ChevronRight, X } from 'lucide-solid';
 import { CruiseAltitudeInput } from '~/components/CruiseAltitudeInput';
 import { RouteProblems } from '~/components/RouteProblems';
 import { routeTotalNm } from '~/lib/routeGeojson';
@@ -12,6 +12,8 @@ interface RouteListItemProps {
   /** Feet. */
   cruise: number;
   onCruiseChange: (feet: number | null) => void;
+  isInSideView: boolean;
+  onSideViewToggle: () => void;
 }
 
 /** The distance on the en-route line. SID and STAR lengths depend on the runway, which isn't known. */
@@ -69,6 +71,19 @@ export const RouteListItem: Component<RouteListItemProps> = (props) => {
         </button>
         <button
           type="button"
+          aria-pressed={props.isInSideView}
+          onClick={props.onSideViewToggle}
+          class={cn(
+            'shrink-0 ml-2 p-0.5 rounded cursor-pointer',
+            props.isInSideView ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white',
+          )}
+          title={props.isInSideView ? 'Close the side view' : 'Side view along this route'}
+          aria-label={`Side view of ${route().departure} to ${route().destination} ${text()}`}
+        >
+          <ChartArea size={16} />
+        </button>
+        <button
+          type="button"
           onClick={props.onRemove}
           class="text-red-400 hover:text-red-300 focus:outline-none cursor-pointer shrink-0 ml-2 mt-0.5"
           title="Remove"
@@ -85,7 +100,7 @@ export const RouteListItem: Component<RouteListItemProps> = (props) => {
             <div class="text-slate-400 text-xs">{distanceLabel(route())}</div>
           </Show>
           <div class="flex items-center space-x-1.5 text-slate-400 text-xs" title="Empty the field for the default in Settings">
-            <span>Cruise in 3D</span>
+            <span>Cruise altitude</span>
             <CruiseAltitudeInput
               value={props.cruise}
               onChange={props.onCruiseChange}

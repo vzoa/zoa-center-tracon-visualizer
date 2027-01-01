@@ -7,8 +7,8 @@ import { DisplayedRoute, Route, RouteFix } from '~/lib/routeTypes';
 import { Procedure, ProcedureKind, Sequence } from '~/lib/types';
 
 /**
- * Altitudes for the 3D map. Kept apart from the overlays, because they depend on the cruise altitude:
- * a new one then only changes data, and the 2D map doesn't need any of this.
+ * Altitudes for the 3D map and the side view of a route. Kept apart from the overlays, because they depend
+ * on the cruise altitude: a new one then only changes data, and the 2D map doesn't need any of this.
  */
 
 /** A point of a 3D line. */
@@ -30,7 +30,7 @@ export interface OverlayAltitudes {
 /** 3,000 ft per minute at 360 knots. */
 const CLIMB_FT_PER_NM = 500;
 /** About 3 degrees. */
-const DESCENT_FT_PER_NM = 300;
+export const DESCENT_FT_PER_NM = 300;
 /** Flown at least between the end of a STAR and the runway. Some STARs end overhead the airport (STINS4 at KSFO). */
 const MIN_NM_AFTER_STAR = 10;
 
@@ -232,9 +232,9 @@ const profileFromAirport = (start: ProfilePoint, restrictions: Restriction[], le
   return profile;
 };
 
-type SequencePart = 'runway' | 'trunk' | 'enroute';
+export type SequencePart = 'runway' | 'trunk' | 'enroute';
 
-const partOf = ({ identifier }: Procedure, { transition }: Sequence): SequencePart => {
+export const partOf = ({ identifier }: Procedure, { transition }: Sequence): SequencePart => {
   if (isTrunkTransition(transition, identifier)) return 'trunk';
   return isRunwayTransition(transition) ? 'runway' : 'enroute';
 };
@@ -503,7 +503,11 @@ const joinAltitude = (route: Route, kind: 'sid' | 'star', altitudes: Map<Overlay
   const key = positionKey([fix.lon, fix.lat]);
   let feet: number | null = null;
   for (const overlay of routeProcedures(route).filter((p) => p.kind === kind).flatMap(buildProcedureOverlays)) {
-    const points = altitudes.get(overlay)?.lines.flat() ?? [];
+    const own = altitudes.get(overlay);
+    if (!own) continue;
+    const { lines, fixes } = own;
+    // Some SIDs end at a fix without a line to it, after radar vectors (EDGGE1 at KTVL).
+    const points = lines.length > 0 ? lines.flat() : overlay.fixVertices.map(({ coord }, i) => ({ coord, feet: fixes[i] }));
     feet = altitudesByPosition(kind, points, points.map((p) => p.feet)).get(key) ?? feet;
   }
   return feet;
