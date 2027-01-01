@@ -271,7 +271,10 @@ export const SectorCombinePanel: Component<SectorCombinePanelProps> = (props) =>
                   title={`Edit combined sector ${c.parent}`}
                   onClick={() => select(c.parent)}
                 >
-                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: sectorDisplay(c.parent)?.color }} />
+                  <span
+                    class="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ background: sectorDisplay(c.parent)?.color }}
+                  />
                   <span class="font-semibold">{c.parent}</span>
                   <span class="text-xs text-slate-400">+{c.children.length}</span>
                 </button>

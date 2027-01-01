@@ -70,9 +70,7 @@ export const FixesPanel: Component<FixesPanelProps> = (props) => {
                 <div class="flex items-baseline space-x-2 min-w-0">
                   <span class="text-white font-mono text-sm truncate">{entry.input}</span>
                   <Show when={entry.candidates.length > 1}>
-                    <span class="text-slate-400 text-xs shrink-0">
-                      {entry.candidates.length} matches
-                    </span>
+                    <span class="text-slate-400 text-xs shrink-0">{entry.candidates.length} matches</span>
                   </Show>
                   <Show when={entry.isLoading}>
                     <span class="text-slate-400 text-xs shrink-0">Loading…</span>

@@ -42,8 +42,7 @@ const ProblemDot: Component<{ when: boolean }> = (props) => (
 );
 
 export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
-  const toggle = (id: NonNullable<OpenMenu>) =>
-    props.setOpenMenu(props.openMenu === id ? null : id);
+  const toggle = (id: NonNullable<OpenMenu>) => props.setOpenMenu(props.openMenu === id ? null : id);
   const close = () => props.setOpenMenu(null);
 
   return (
@@ -58,11 +57,7 @@ export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
           Procedures
           <ProblemDot when={props.airports.sections.some(hasProblem)} />
         </button>
-        <ProceduresDropdown
-          isOpen={props.openMenu === 'procedures'}
-          onClose={close}
-          airports={props.airports}
-        />
+        <ProceduresDropdown isOpen={props.openMenu === 'procedures'} onClose={close} airports={props.airports} />
       </div>
       <div class="relative">
         <button

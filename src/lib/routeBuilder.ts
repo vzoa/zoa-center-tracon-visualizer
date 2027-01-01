@@ -15,14 +15,7 @@ import {
   SidStarInput,
   SidStarResolution,
 } from '~/lib/routeResolver';
-import {
-  Coord,
-  Route,
-  RouteError,
-  RouteFix,
-  RouteInput,
-  RouteSegment,
-} from '~/lib/routeTypes';
+import { Coord, Route, RouteError, RouteFix, RouteInput, RouteSegment } from '~/lib/routeTypes';
 import { Procedure } from '~/lib/types';
 
 interface HeadDecision {
@@ -48,9 +41,7 @@ const headTokenStr = (tokens: ClassifiedToken[], head: HeadDecision): string =>
 
 const tailTokenStr = (tokens: ClassifiedToken[], tail: TailDecision): string => {
   const lastIdx = tokens.length - 1;
-  return tail.consumedTokens === 2
-    ? `${tokens[lastIdx - 1].raw} ${tokens[lastIdx].raw}`
-    : tokens[lastIdx].raw;
+  return tail.consumedTokens === 2 ? `${tokens[lastIdx - 1].raw} ${tokens[lastIdx].raw}` : tokens[lastIdx].raw;
 };
 
 const detectHead = (tokens: ClassifiedToken[], sids: Procedure[], stars: Procedure[]): HeadDecision => {
@@ -110,10 +101,7 @@ const transitionAsFix = (resolved: SidStarResolution | null): BodyToken[] =>
     ? [{ raw: resolved.transition, type: 'fix', isReported: true }]
     : [];
 
-const resolveBodyToken = async (
-  tok: BodyToken,
-  anchor: Coord | null,
-): Promise<RouteFix | null> => {
+const resolveBodyToken = async (tok: BodyToken, anchor: Coord | null): Promise<RouteFix | null> => {
   if (tok.type === 'latlon') return latLonTokenToFix(tok.raw);
   if (tok.type === 'frd') return parseFixRadialDistance(tok.raw, anchor);
   return resolveFix(tok.raw, anchor);
@@ -266,103 +254,101 @@ export const buildRoute = async (input: RouteInput): Promise<Route> => {
     }
 
     try {
-    if (tok.type === 'airway') {
-      if (!lastFix) {
-        errors.push({ token: tok.raw, reason: 'Airway needs a preceding fix' });
-        i += 1;
-        continue;
-      }
-      // The airway terminates at the next body token, OR — if the airway sits
-      // at the body's tail — at the STAR's transition fix (already swallowed
-      // by tail-fusion). E.g. `... B453 MDO WITTI5` where MDO is both the
-      // airway endpoint and the STAR's entry transition.
-      const next = bodyTokens[i + 1];
-      let terminalId: string | null = null;
-      let consumed = 2;
-      if (next && (next.type === 'fix' || next.type === 'airway')) {
-        terminalId = next.raw;
-      } else if (i === bodyTokens.length - 1 && tail.starInput?.transition) {
-        terminalId = tail.starInput.transition;
-        consumed = 1;
-      }
-      if (!terminalId) {
-        errors.push({ token: tok.raw, reason: 'Airway needs a following fix' });
-        i += 1;
-        continue;
-      }
-      const slice = await resolveAirwaySegment(tok.raw, lastFix.identifier, terminalId);
-      if (!slice) {
-        // Recovery 1: the "airway" token may actually be a fix (e.g., V52).
-        const asFix = await resolveBodyToken({ ...tok, type: 'fix' }, anchor);
-        if (asFix) {
-          if (lastFix)
-            segments.push({ kind: 'direct', from: lastFix, to: asFix, dashed: nextSegmentDashed });
-          nextSegmentDashed = false;
-          lastFix = asFix;
-          anchor = { lat: asFix.lat, lon: asFix.lon };
+      if (tok.type === 'airway') {
+        if (!lastFix) {
+          errors.push({ token: tok.raw, reason: 'Airway needs a preceding fix' });
           i += 1;
           continue;
         }
-        // Recovery 2: airway exists but the response omits both endpoints
-        // (common across borders — J523 ends at CFSKH, data omits the rest
-        // into Canada). Draw a direct to keep the route connected; warn.
-        const fromIdentifier = lastFix.identifier;
-        const terminalFix = await resolveFix(terminalId, anchor);
-        if (terminalFix) {
-          segments.push({
-            kind: 'direct',
-            from: lastFix,
-            to: terminalFix,
-            dashed: nextSegmentDashed,
-          });
-          nextSegmentDashed = false;
-          lastFix = terminalFix;
-          anchor = { lat: terminalFix.lat, lon: terminalFix.lon };
-          errors.push({
-            token: tok.raw,
-            reason: `Airway doesn't connect ${fromIdentifier} and ${terminalId} — drew direct`,
-          });
-          i += consumed;
+        // The airway terminates at the next body token, OR — if the airway sits
+        // at the body's tail — at the STAR's transition fix (already swallowed
+        // by tail-fusion). E.g. `... B453 MDO WITTI5` where MDO is both the
+        // airway endpoint and the STAR's entry transition.
+        const next = bodyTokens[i + 1];
+        let terminalId: string | null = null;
+        let consumed = 2;
+        if (next && (next.type === 'fix' || next.type === 'airway')) {
+          terminalId = next.raw;
+        } else if (i === bodyTokens.length - 1 && tail.starInput?.transition) {
+          terminalId = tail.starInput.transition;
+          consumed = 1;
+        }
+        if (!terminalId) {
+          errors.push({ token: tok.raw, reason: 'Airway needs a following fix' });
+          i += 1;
           continue;
         }
-        errors.push({
-          token: tok.raw,
-          reason: `Airway not found between ${lastFix.identifier} and ${terminalId}`,
+        const slice = await resolveAirwaySegment(tok.raw, lastFix.identifier, terminalId);
+        if (!slice) {
+          // Recovery 1: the "airway" token may actually be a fix (e.g., V52).
+          const asFix = await resolveBodyToken({ ...tok, type: 'fix' }, anchor);
+          if (asFix) {
+            if (lastFix) segments.push({ kind: 'direct', from: lastFix, to: asFix, dashed: nextSegmentDashed });
+            nextSegmentDashed = false;
+            lastFix = asFix;
+            anchor = { lat: asFix.lat, lon: asFix.lon };
+            i += 1;
+            continue;
+          }
+          // Recovery 2: airway exists but the response omits both endpoints
+          // (common across borders — J523 ends at CFSKH, data omits the rest
+          // into Canada). Draw a direct to keep the route connected; warn.
+          const fromIdentifier = lastFix.identifier;
+          const terminalFix = await resolveFix(terminalId, anchor);
+          if (terminalFix) {
+            segments.push({
+              kind: 'direct',
+              from: lastFix,
+              to: terminalFix,
+              dashed: nextSegmentDashed,
+            });
+            nextSegmentDashed = false;
+            lastFix = terminalFix;
+            anchor = { lat: terminalFix.lat, lon: terminalFix.lon };
+            errors.push({
+              token: tok.raw,
+              reason: `Airway doesn't connect ${fromIdentifier} and ${terminalId} — drew direct`,
+            });
+            i += consumed;
+            continue;
+          }
+          errors.push({
+            token: tok.raw,
+            reason: `Airway not found between ${lastFix.identifier} and ${terminalId}`,
+          });
+          i += 1;
+          continue;
+        }
+        segments.push({
+          kind: 'airway',
+          identifier: slice.airwayIdentifier,
+          fixes: slice.fixes,
         });
+        nextSegmentDashed = false;
+        lastFix = slice.fixes[slice.fixes.length - 1];
+        anchor = { lat: lastFix.lat, lon: lastFix.lon };
+        i += consumed;
+        continue;
+      }
+
+      const fix = await resolveBodyToken(tok, anchor);
+      if (!fix) {
+        if (!tok.isReported) {
+          errors.push({ token: tok.raw, reason: `Could not resolve ${tok.type}` });
+        }
         i += 1;
         continue;
       }
-      segments.push({
-        kind: 'airway',
-        identifier: slice.airwayIdentifier,
-        fixes: slice.fixes,
-      });
-      nextSegmentDashed = false;
-      lastFix = slice.fixes[slice.fixes.length - 1];
-      anchor = { lat: lastFix.lat, lon: lastFix.lon };
-      i += consumed;
-      continue;
-    }
-
-    const fix = await resolveBodyToken(tok, anchor);
-    if (!fix) {
-      if (!tok.isReported) {
-        errors.push({ token: tok.raw, reason: `Could not resolve ${tok.type}` });
+      // Already there, e.g. PORTE in `SSTIK5 PORTE`: the SID ends at it.
+      if (lastFix && isSameFix(lastFix, fix)) {
+        i += 1;
+        continue;
       }
+      if (lastFix) segments.push({ kind: 'direct', from: lastFix, to: fix, dashed: nextSegmentDashed });
+      nextSegmentDashed = false;
+      lastFix = fix;
+      anchor = { lat: fix.lat, lon: fix.lon };
       i += 1;
-      continue;
-    }
-    // Already there, e.g. PORTE in `SSTIK5 PORTE`: the SID ends at it.
-    if (lastFix && isSameFix(lastFix, fix)) {
-      i += 1;
-      continue;
-    }
-    if (lastFix)
-      segments.push({ kind: 'direct', from: lastFix, to: fix, dashed: nextSegmentDashed });
-    nextSegmentDashed = false;
-    lastFix = fix;
-    anchor = { lat: fix.lat, lon: fix.lon };
-    i += 1;
     } catch (err) {
       errors.push({
         token: tok.raw,

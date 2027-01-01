@@ -539,7 +539,12 @@ const App: Component = () => {
       ? buildOverlayAltitudes(routesByBuild(), displayedProcedures(), cruiseOf, settings.route.cruiseAltitude)
       : new Map(),
   );
-  const sectorsIn3D = createDisplayedPolygons(() => is3D() && overlays().length > 0, allStore, centerOwners, traconOwners);
+  const sectorsIn3D = createDisplayedPolygons(
+    () => is3D() && overlays().length > 0,
+    allStore,
+    centerOwners,
+    traconOwners,
+  );
 
   let routeBuildCounter = displayedRoutes().length;
 
@@ -599,7 +604,10 @@ const App: Component = () => {
   };
   displayedRoutes().forEach(loadRoute);
 
-  const handleRouteRetry = (id: string) => displayedRoutes().filter((entry) => entry.id === id).forEach(loadRoute);
+  const handleRouteRetry = (id: string) =>
+    displayedRoutes()
+      .filter((entry) => entry.id === id)
+      .forEach(loadRoute);
 
   const handleRouteRemove = (id: string) => {
     if (sideView.route()?.entry.id === id) sideView.close();
@@ -641,7 +649,10 @@ const App: Component = () => {
   };
   displayedFixes().forEach(loadFix);
 
-  const handleFixRetry = (input: string) => displayedFixes().filter((f) => f.input === input).forEach(loadFix);
+  const handleFixRetry = (input: string) =>
+    displayedFixes()
+      .filter((f) => f.input === input)
+      .forEach(loadFix);
 
   const handleFixRemove = (input: string) => {
     setDisplayedFixes((prev) => prev.filter((f) => f.input !== input));
@@ -1100,9 +1111,7 @@ const App: Component = () => {
             cruiseOf={cruiseOf}
             onCruiseChange={(id, feet) => setRouteCruise(id, feet ?? undefined)}
             sideViewRouteId={sideView.route()?.entry.id ?? null}
-            onSideViewToggle={(id) =>
-              sideView.route()?.entry.id === id ? sideView.close() : sideView.openRoute(id)
-            }
+            onSideViewToggle={(id) => (sideView.route()?.entry.id === id ? sideView.close() : sideView.openRoute(id))}
             fixes={displayedFixes()}
             onFixAdd={handleFixAdd}
             onFixRetry={handleFixRetry}
@@ -1267,11 +1276,7 @@ const App: Component = () => {
               </Show>
               <Show when={sideView.route()}>
                 {(route) => (
-                  <SideViewRouteMarkers
-                    route={route()}
-                    hoverNm={sideView.hoverNm()}
-                    onDrag={sideView.dragAlongRoute}
-                  />
+                  <SideViewRouteMarkers route={route()} hoverNm={sideView.hoverNm()} onDrag={sideView.dragAlongRoute} />
                 )}
               </Show>
             </MapStyleSwitch>

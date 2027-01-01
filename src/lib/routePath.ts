@@ -91,15 +91,13 @@ const pointsOf = (overlay: Overlay, altitudes: OverlayAltitudes): DraftPoint[] =
   }
   return altitudes.lines
     .map((line, i) =>
-      line.map(
-        ({ coord, feet }, k): DraftPoint => ({
-          coord,
-          feet,
-          dashed: lineSegments[i].dashed,
-          name: names.get(coord),
-          isVectorTip: k === line.length - 1 && isTip(coord),
-        }),
-      ),
+      line.map(({ coord, feet }, k): DraftPoint => ({
+        coord,
+        feet,
+        dashed: lineSegments[i].dashed,
+        name: names.get(coord),
+        isVectorTip: k === line.length - 1 && isTip(coord),
+      })),
     )
     .reduce(append, []);
 };
@@ -121,7 +119,9 @@ const procedureLines = (
     .filter(({ sequence, part, points }) => points.length > 0 && (part !== 'runway' || sequence.transition === chosen));
   // The only other transition is the one of the route (`routeProcedures`).
   const order = ['runway', 'trunk', 'enroute'] as const;
-  return (procedure.kind === 'sid' ? order : order.toReversed()).flatMap((part) => lines.filter((l) => l.part === part));
+  return (procedure.kind === 'sid' ? order : order.toReversed()).flatMap((part) =>
+    lines.filter((l) => l.part === part),
+  );
 };
 
 /** Adds the next part of the same SID or STAR. The part before it can go on past the fix where it starts. */
@@ -143,7 +143,9 @@ const appendAfterTakeoff = (path: DraftPoint[], line: DraftPoint[]): DraftPoint[
   const passed = nextFix ? path.findLastIndex((p) => isSamePlace(p, nextFix)) : -1;
   if (passed >= 0) return append(path.slice(0, passed + 1), rest.slice(rest.indexOf(nextFix!)));
   const flown = nmBetween(airport.coord, last.coord);
-  const next = rest.findIndex((p) => p.name || p === rest[rest.length - 1] || nmBetween(airport.coord, p.coord) > flown);
+  const next = rest.findIndex(
+    (p) => p.name || p === rest[rest.length - 1] || nmBetween(airport.coord, p.coord) > flown,
+  );
   return append(path, rest.slice(next));
 };
 
@@ -188,7 +190,10 @@ export const buildRoutePath = (
   const arrived = star ? procedureLines(star, altitudes, runways.arrival).map((l) => l.points) : [];
   const path = measured(append(toStar, arrived.reduce(appendPart, [])));
   // Not the vectors at the end of the STAR.
-  const points = withoutDescentAfterVector(path, toStar.findIndex((p) => p.isVectorTip));
+  const points = withoutDescentAfterVector(
+    path,
+    toStar.findIndex((p) => p.isVectorTip),
+  );
   return { ...path, points, highest: Math.max(0, ...points.map((p) => p.feet)) };
 };
 
@@ -261,7 +266,11 @@ export const feetOnPath = ({ points }: RoutePath, at: number): number => {
 };
 
 /** The lowest and highest altitude (feet) between two distances from the start. Null outside the path. */
-export const feetRangeOnPath = (path: RoutePath, from: number, to: number): [lowest: number, highest: number] | null => {
+export const feetRangeOnPath = (
+  path: RoutePath,
+  from: number,
+  to: number,
+): [lowest: number, highest: number] | null => {
   if (to < 0 || from > path.length) return null;
   const feet = [
     feetOnPath(path, from),
@@ -294,11 +303,7 @@ export const nextMovement = (last: PathMovement, at: number): PathMovement => {
  * The distance from the start to the place on the path that is closest to a position. With `drag`, where
  * the path comes close to itself, it stays on the part that is being followed, in the same direction.
  */
-export const nearestOnPath = (
-  { legs }: RoutePath,
-  to: Coord,
-  drag?: { from: number; direction: 1 | -1 },
-): number => {
+export const nearestOnPath = ({ legs }: RoutePath, to: Coord, drag?: { from: number; direction: 1 | -1 }): number => {
   const RAD = Math.PI / 180;
   const nmPerRadian = EARTH_RADIUS_NM * Math.cos(to.lat * RAD);
   let best = { at: 0, cost: Infinity };

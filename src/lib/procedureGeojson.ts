@@ -60,11 +60,7 @@ const isMissedApproachBoundary = (point: Point): boolean =>
 
 const isRunwayThreshold = (point: Point): boolean => point.descriptions.includes('RunwayHelipad');
 
-const flushSegment = (
-  segments: LineSegment[],
-  vertices: LineVertex[],
-  dashed: boolean,
-): void => {
+const flushSegment = (segments: LineSegment[], vertices: LineVertex[], dashed: boolean): void => {
   if (vertices.length >= 2) segments.push({ vertices, dashed });
 };
 
@@ -145,7 +141,7 @@ export const buildSequenceGeometry = (
           previous,
           point.course,
           magneticCorrection,
-          isAtRunwayOrigin ? sequence.transition ?? null : null,
+          isAtRunwayOrigin ? (sequence.transition ?? null) : null,
         );
         if (arc) currentVertices.push(...verticesOf(arc.coords));
         currentVertices.push({ coord: [tip.longitude, tip.latitude] });
@@ -202,19 +198,9 @@ export const buildSequenceGeometry = (
           // bearingBetween returns true; convert rwyHdg to true so both
           // operands live in the same domain.
           const rwyHdgTrue = toTrue(rwyHdgMag, magneticCorrection);
-          const bearing = bearingBetween(
-            previous.latitude,
-            previous.longitude,
-            point.latitude,
-            point.longitude,
-          );
+          const bearing = bearingBetween(previous.latitude, previous.longitude, point.latitude, point.longitude);
           if (angleDifference(rwyHdgTrue, bearing) > ARC_THRESHOLD_DEG) {
-            const dist = distanceBetween(
-              previous.latitude,
-              previous.longitude,
-              point.latitude,
-              point.longitude,
-            );
+            const dist = distanceBetween(previous.latitude, previous.longitude, point.latitude, point.longitude);
             const arcDist = Math.min(dist / 2, ARC_DISTANCE_NM);
             const arc = generateArcPoints(previous, rwyHdgTrue, bearing, arcDist);
             currentVertices.push(...verticesOf(arc.coords));

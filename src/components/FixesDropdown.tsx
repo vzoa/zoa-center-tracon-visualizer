@@ -20,11 +20,6 @@ export const FixesDropdown: Component<FixesDropdownProps> = (props) => (
     height="max-h-[60vh]"
     toggleDataAttr="data-fixes-toggle"
   >
-    <FixesPanel
-      fixes={props.fixes}
-      onAdd={props.onFixAdd}
-      onRetry={props.onFixRetry}
-      onRemove={props.onFixRemove}
-    />
+    <FixesPanel fixes={props.fixes} onAdd={props.onFixAdd} onRetry={props.onFixRetry} onRemove={props.onFixRemove} />
   </MenuDropdown>
 );

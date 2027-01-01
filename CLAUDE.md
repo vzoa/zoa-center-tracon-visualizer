@@ -10,10 +10,10 @@ Requires Node 24: run `nvm use 24` before pnpm, npx or tsc.
 
 - `pnpm install`: install dependencies
 - `pnpm dev`: dev server on port 42635
-- `npx tsc --noEmit`: typecheck. Run it after every code change, because the build doesn't typecheck.
-- `pnpm run build`: production build to `dist/`
+- `pnpm run check`: typecheck (`tsc --noEmit`) and formatting check. Run it after every code change.
+- `npx prettier --write <files>`: format the TypeScript files you change, with the settings in `.prettierrc`
+- `pnpm run build`: typecheck and production build to `dist/`. A type error stops the build.
 - `pnpm run serve`: preview the production build
-- `npx prettier --check <file>`: formatting, with the settings in `.prettierrc`. Some files in `src` aren't formatted (24 in January 2027). In a file that already failed the check before your change, format only the lines you change, and don't run `--write` on it.
 
 There are no tests and no linter. Check behavior in the running app.
 

@@ -1,10 +1,4 @@
-import {
-  ArrowFeature,
-  fixFeatureKey,
-  FixFeature,
-  LineSegment,
-  LineVertex,
-} from '~/lib/mapGeometry';
+import { ArrowFeature, fixFeatureKey, FixFeature, LineSegment, LineVertex } from '~/lib/mapGeometry';
 import { Procedure, Sequence } from '~/lib/types';
 import { buildSequenceGeometry, sequenceLayerId } from '~/lib/procedureGeojson';
 import { isRouteRelevantSequence } from '~/lib/routeFilter';
@@ -100,9 +94,7 @@ export const buildRouteOverlay = (entry: DisplayedRoute): Overlay => {
  * wins, so pass the overlays of the newest build last: it has the most nav data, because every build
  * loads what failed before and keeps what has loaded.
  */
-export const uniqueOverlays = (overlays: Overlay[]): Overlay[] => [
-  ...new Map(overlays.map((o) => [o.id, o])).values(),
-];
+export const uniqueOverlays = (overlays: Overlay[]): Overlay[] => [...new Map(overlays.map((o) => [o.id, o])).values()];
 
 export const pickBetterFix = (a: FixFeature, b: FixFeature): FixFeature =>
   b.properties.text.length > a.properties.text.length ? b : a;

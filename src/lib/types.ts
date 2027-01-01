@@ -106,14 +106,7 @@ export interface SectorCombination {
 // Tracon interfaces
 ///////////////////////////////////////////////////
 export type TraconAirspaceConfigDependentGroup =
-  | 'RAPCON'
-  | 'FAT'
-  | 'Area E NV'
-  | 'Area E CA'
-  | 'Area A'
-  | 'Area B'
-  | 'Area C'
-  | 'Area D';
+  'RAPCON' | 'FAT' | 'Area E NV' | 'Area E CA' | 'Area A' | 'Area B' | 'Area C' | 'Area D';
 
 /**
  * Valid TraconAirspaceConfig values - single source of truth. Links store the position in this

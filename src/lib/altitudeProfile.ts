@@ -183,7 +183,12 @@ interface Restriction {
  * restrictions allow. A STAR is calculated in this direction too, from its end back. It levels off
  * below a highest altitude, and is steeper than `rate` only where a lowest altitude requires it.
  */
-const profileFromAirport = (start: ProfilePoint, restrictions: Restriction[], levelOff: number, rate: number): Profile => {
+const profileFromAirport = (
+  start: ProfilePoint,
+  restrictions: Restriction[],
+  levelOff: number,
+  rate: number,
+): Profile => {
   // The altitude never goes down again, so the highest altitudes further on count too.
   const highest = restrictions.map(({ lowest }, i) =>
     Math.max(lowest, Math.min(levelOff, ...restrictions.slice(i).map((r) => r.highest))),
@@ -445,7 +450,9 @@ const procedureAltitudes = (procedure: Procedure, flights: Flight[]): Map<Overla
     const allowed = allowedAt(sequence);
     const profile = sequenceProfile(procedure, sequence, allowed);
     // In an approach, a line can have two altitudes at the same place (a procedure turn at APIME, KRNO I35L).
-    const feet = sequence.distances.map((at, i) => (procedure.kind === 'app' && allowed[i].min) || altitudeOn(profile, at));
+    const feet = sequence.distances.map(
+      (at, i) => (procedure.kind === 'app' && allowed[i].min) || altitudeOn(profile, at),
+    );
     return { profile, feet };
   };
 
@@ -455,7 +462,7 @@ const procedureAltitudes = (procedure: Procedure, flights: Flight[]): Map<Overla
     const ofPart = sequences.filter((s) => s.part === part && hasLine(s));
     const lowest = new Map<string, number>();
     // A lower altitude at one join can lower the next one too, so repeat until nothing changes.
-    for (let changed = true; changed; ) {
+    for (let changed = true; changed;) {
       changed = false;
       for (const sequence of ofPart) {
         const { feet } = solve(sequence);
@@ -502,13 +509,21 @@ const joinAltitude = (route: Route, kind: 'sid' | 'star', altitudes: Map<Overlay
   // By position, because the end of a SID can be the tip of an arrow, which isn't a fix.
   const key = positionKey([fix.lon, fix.lat]);
   let feet: number | null = null;
-  for (const overlay of routeProcedures(route).filter((p) => p.kind === kind).flatMap(buildProcedureOverlays)) {
+  for (const overlay of routeProcedures(route)
+    .filter((p) => p.kind === kind)
+    .flatMap(buildProcedureOverlays)) {
     const own = altitudes.get(overlay);
     if (!own) continue;
     const { lines, fixes } = own;
     // Some SIDs end at a fix without a line to it, after radar vectors (EDGGE1 at KTVL).
-    const points = lines.length > 0 ? lines.flat() : overlay.fixVertices.map(({ coord }, i) => ({ coord, feet: fixes[i] }));
-    feet = altitudesByPosition(kind, points, points.map((p) => p.feet)).get(key) ?? feet;
+    const points =
+      lines.length > 0 ? lines.flat() : overlay.fixVertices.map(({ coord }, i) => ({ coord, feet: fixes[i] }));
+    feet =
+      altitudesByPosition(
+        kind,
+        points,
+        points.map((p) => p.feet),
+      ).get(key) ?? feet;
   }
   return feet;
 };
