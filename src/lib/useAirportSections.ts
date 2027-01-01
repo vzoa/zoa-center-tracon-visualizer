@@ -38,6 +38,10 @@ const newSection = (id: string, saved?: SavedAirport): AirportSection => ({
   },
 });
 
+/** Something couldn't be loaded, or nothing at all. */
+export const hasProblem = ({ error, infoFailed, subsections }: AirportSection): boolean =>
+  error !== null || infoFailed || SUBSECTION_ORDER.some(({ key }) => subsections[key].loadFailed);
+
 const checkedIn = ({ items, unloadedChecks }: ProcedureSubsection): string[] => [
   ...items.filter((i) => i.isDisplayed).map((i) => i.id),
   ...unloadedChecks,
@@ -61,7 +65,7 @@ const packError = (airport: string, pack: AirportProcedurePack, hasChecks: boole
   }
   if (SUBSECTION_ORDER.some(({ key }) => pack[key].length > 0)) return null;
   if (isUnknownAirport(pack) && pack.failed.length === 0) return `${airport} is not in the nav data`;
-  return hasChecks ? `The nav data has no procedures for ${airport}` : null;
+  return hasChecks ? `Could not load procedures for ${airport}, try again` : null;
 };
 
 /** Puts the loaded procedures in the section. What was checked stays checked, also what couldn't be loaded. */
@@ -74,7 +78,8 @@ const applyPack = (section: AirportSection, pack: AirportProcedurePack): void =>
   for (const { key, kind } of SUBSECTION_ORDER) {
     const subsection = section.subsections[key];
     const checked = checkedIn(subsection);
-    subsection.loadFailed = pack.failed.includes(kind);
+    // An empty list can be a wrong answer, so it doesn't delete what was checked.
+    subsection.loadFailed = pack.failed.includes(kind) || (pack[key].length === 0 && checked.length > 0);
     if (subsection.loadFailed) {
       subsection.items = [];
       subsection.unloadedChecks = checked;

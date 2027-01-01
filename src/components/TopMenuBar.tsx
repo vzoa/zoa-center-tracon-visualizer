@@ -1,8 +1,8 @@
-import { Component, JSX } from 'solid-js';
+import { Component, JSX, Show } from 'solid-js';
 import { ProceduresDropdown } from './ProceduresDropdown';
 import { RouteDropdown } from './RouteDropdown';
 import { FixesDropdown } from './FixesDropdown';
-import { AirportSections } from '~/lib/useAirportSections';
+import { AirportSections, hasProblem } from '~/lib/useAirportSections';
 import { DisplayedRoute, RouteAddResult, RouteInput } from '~/lib/routeTypes';
 import { DisplayedFix } from '~/lib/fixesTypes';
 
@@ -34,6 +34,13 @@ const buttonClass = (open: boolean, width: string) =>
     open ? 'bg-slate-600 ring-1 ring-blue-400/60' : 'bg-slate-700 hover:bg-slate-600'
   }`;
 
+/** Saved items load while the menus are closed, so their problems have to show on the buttons. */
+const ProblemDot: Component<{ when: boolean }> = (props) => (
+  <Show when={props.when}>
+    <span class="ml-1.5 w-2 h-2 rounded-full bg-red-500" role="img" aria-label="has problems" />
+  </Show>
+);
+
 export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
   const toggle = (id: NonNullable<OpenMenu>) =>
     props.setOpenMenu(props.openMenu === id ? null : id);
@@ -49,6 +56,7 @@ export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
           title="Airport Procedures"
         >
           Procedures
+          <ProblemDot when={props.airports.sections.some(hasProblem)} />
         </button>
         <ProceduresDropdown
           isOpen={props.openMenu === 'procedures'}
@@ -64,6 +72,7 @@ export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
           title="Flight Plan Routes"
         >
           Routes
+          <ProblemDot when={props.routes.some((entry) => entry.route.errors.length > 0)} />
         </button>
         <RouteDropdown
           isOpen={props.openMenu === 'route'}
@@ -87,6 +96,7 @@ export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
           title="Standalone Fixes"
         >
           Fixes
+          <ProblemDot when={props.fixes.some((entry) => entry.problem !== null)} />
         </button>
         <FixesDropdown
           isOpen={props.openMenu === 'fixes'}

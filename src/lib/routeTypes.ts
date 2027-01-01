@@ -58,7 +58,7 @@ export interface RouteInput {
 /** A route in the list and on the map. */
 export interface DisplayedRoute {
   id: string;
-  /** Higher for a route that was built later. A route that is built again keeps its place in the list. */
+  /** Higher for a route whose build started later, because that one has the most nav data. A route that is built again keeps its place in the list. */
   buildNumber: number;
   color: string;
   route: Route;
