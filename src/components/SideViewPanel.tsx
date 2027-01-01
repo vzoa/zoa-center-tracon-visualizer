@@ -1,7 +1,7 @@
 import { Component, createEffect, createMemo, createSignal, For, Index, JSX, onCleanup, onMount, Show } from 'solid-js';
 import { X } from 'lucide-solid';
 import { formatMaxAlt, formatMinAlt, labelColors } from '~/lib/altitudeView';
-import { axisTicks, blocksAt, normalizeHeading, SliceBlock } from '~/lib/sideView';
+import { axisTicks, blocksAt, isFlat, limitsWithHeight, normalizeHeading, SliceBlock } from '~/lib/sideView';
 import { SideView } from '~/lib/useSideView';
 import { cn } from '~/lib/utils';
 
@@ -30,6 +30,10 @@ const FONT_SIZE = 12;
 const LINE_HEIGHT = 13;
 const LABEL_PADDING = 2;
 
+/** In pixels, for airspace at a single altitude: it is drawn as a line, and the mouse only has to be near it. */
+const FLAT_DRAWN_HEIGHT = 1.5;
+const FLAT_HOVER_HEIGHT = 8;
+
 const PLOT_CLIP = 'side-view-plot';
 
 /** Measures bold text in the font of an element. The labels are measured again on every frame, so it keeps the results. */
@@ -44,7 +48,10 @@ const textMeasurer = (element: HTMLElement) => {
   };
 };
 
-/** As much of the owner, top and bottom as fits: on three lines, on one, or only the owner. */
+/**
+ * As much of the owner, top and bottom as fits: on three lines, on one, or only the owner. The label of
+ * airspace at a single altitude is above it, where its height doesn't matter.
+ */
 const labelLines = (
   { owner, minAlt, maxAlt }: SliceBlock,
   width: number,
@@ -53,10 +60,25 @@ const labelLines = (
 ): string[] => {
   const [top, bottom] = [formatMaxAlt(maxAlt), formatMinAlt(minAlt)];
   const variants = [[owner, top, bottom], [`${owner} ${top}/${bottom}`], [owner]];
+  const available = isFlat({ minAlt, maxAlt }) ? LINE_HEIGHT : height;
   const fits = (lines: string[]) =>
-    lines.length * LINE_HEIGHT <= height && Math.max(...lines.map(widthOf)) + 2 * LABEL_PADDING <= width;
+    lines.length * LINE_HEIGHT <= available && Math.max(...lines.map(widthOf)) + 2 * LABEL_PADDING <= width;
   return variants.find(fits) ?? [];
 };
+
+/** Centered on `x` and `y`, in pixels. */
+interface Label {
+  lines: string[];
+  x: number;
+  y: number;
+}
+
+const labelWidth = ({ lines }: Pick<Label, 'lines'>, widthOf: (text: string) => number) =>
+  Math.max(0, ...lines.map(widthOf));
+
+const overlaps = (a: Label, b: Label, widthOf: (text: string) => number) =>
+  Math.abs(a.x - b.x) * 2 < labelWidth(a, widthOf) + labelWidth(b, widthOf) &&
+  Math.abs(a.y - b.y) * 2 < (a.lines.length + b.lines.length) * LINE_HEIGHT;
 
 const formatNm = (nm: number) => `${Math.abs(nm) < 10 ? nm.toFixed(1) : Math.round(nm)} NM`;
 
@@ -87,6 +109,7 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
     height: Math.max(1, size().height - MARGIN.top - MARGIN.bottom),
   }));
   const nmPerPx = () => props.view.widthNm() / plot().width;
+  const altPerPx = () => props.view.topAlt() / plot().height;
   const xOf = (nm: number) => MARGIN.left + plot().width / 2 + nm / nmPerPx();
   const yOf = (alt: number) => MARGIN.top + plot().height * (1 - alt / props.view.topAlt());
   const bottomEdge = () => MARGIN.top + plot().height;
@@ -105,30 +128,41 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
 
   const shapes = createMemo(() => {
     const half = props.view.widthNm() / 2;
-    return props.view
-      .blocks()
-      .filter((block) => block.to > -half && block.from < half)
-      .map((block) => {
-        const color = props.colorOf(block.owner);
-        const [x1, x2] = [xOf(block.from), xOf(block.to)];
-        const [y1, y2] = [yOf(block.maxAlt), yOf(block.minAlt)];
-        // The label is in the middle of the part that is visible.
-        const [left, right] = [Math.max(x1, MARGIN.left), Math.min(x2, rightEdge())];
-        const top = Math.max(y1, MARGIN.top);
-        return {
-          x: x1,
-          y: y1,
-          width: x2 - x1,
-          height: y2 - y1,
-          color,
-          label: {
-            lines: labelLines(block, right - left, y2 - top, widthOf),
-            x: (left + right) / 2,
-            y: (top + y2) / 2,
-            ...labelColors(color, props.isDark),
-          },
-        };
-      });
+    const placed: Label[] = [];
+    return (
+      props.view
+        .blocks()
+        .filter((block) => block.to > -half && block.from < half)
+        // Flat ones last: they are drawn over the edges of the others, and their labels use the room that is left.
+        .sort((a, b) => Number(isFlat(a)) - Number(isFlat(b)))
+        .map((block) => {
+          const color = props.colorOf(block.owner);
+          const [x1, x2] = [xOf(block.from), xOf(block.to)];
+          const [bottom, top] = limitsWithHeight(block, FLAT_DRAWN_HEIGHT * altPerPx());
+          const [y1, y2] = [yOf(top), yOf(bottom)];
+          // The label is in the middle of the part that is visible.
+          const [left, right] = [Math.max(x1, MARGIN.left), Math.min(x2, rightEdge())];
+          const visibleTop = Math.max(y1, MARGIN.top);
+          const lines = labelLines(block, right - left, y2 - visibleTop, widthOf);
+          let label: Label = { lines, x: (left + right) / 2, y: (visibleTop + y2) / 2 };
+          if (isFlat(block)) {
+            const inset = labelWidth(label, widthOf) / 2 + LABEL_PADDING;
+            const y = y1 - LINE_HEIGHT / 2 - LABEL_PADDING;
+            label = [label.x, left + inset, right - inset]
+              .map((x) => ({ lines, x, y }))
+              .find((l) => !placed.some((other) => overlaps(l, other, widthOf))) ?? { ...label, lines: [] };
+          }
+          placed.push(label);
+          return {
+            x: x1,
+            y: y1,
+            width: x2 - x1,
+            height: y2 - y1,
+            color,
+            label: { ...label, ...labelColors(color, props.isDark) },
+          };
+        })
+    );
   });
 
   const hover = createMemo(() => {
@@ -137,7 +171,7 @@ export const SideViewPanel: Component<SideViewPanelProps> = (props) => {
     if (at.x < MARGIN.left || at.x > rightEdge() || at.y < MARGIN.top || at.y > bottomEdge()) return null;
     const nm = (at.x - MARGIN.left - plot().width / 2) * nmPerPx();
     const alt = (1 - (at.y - MARGIN.top) / plot().height) * props.view.topAlt();
-    return { ...at, nm, alt, blocks: blocksAt(props.view.blocks(), nm, alt) };
+    return { ...at, nm, alt, blocks: blocksAt(props.view.blocks(), nm, alt, FLAT_HOVER_HEIGHT * altPerPx()) };
   });
   createEffect(() => props.view.setHoverNm(hover()?.nm ?? null));
 

@@ -195,10 +195,22 @@ export function sliceBlocks(
   return blocks;
 }
 
-/** The blocks at a position in the side view, highest first. */
-export const blocksAt = (blocks: readonly SliceBlock[], nm: number, alt: number): SliceBlock[] =>
+/** Some sectors have airspace at a single altitude (050 to 050). */
+export const isFlat = ({ minAlt, maxAlt }: Pick<SliceBlock, 'minAlt' | 'maxAlt'>): boolean => minAlt === maxAlt;
+
+/** The limits of a block. A flat one gets `flatHeight`, otherwise there is nothing to draw or to point at. */
+export const limitsWithHeight = (block: SliceBlock, flatHeight: number): [bottom: number, top: number] => {
+  const extra = isFlat(block) ? flatHeight / 2 : 0;
+  return [block.minAlt - extra, block.maxAlt + extra];
+};
+
+/** The blocks at a position in the side view, highest first. Flat ones count as `flatHeight` high. */
+export const blocksAt = (blocks: readonly SliceBlock[], nm: number, alt: number, flatHeight: number): SliceBlock[] =>
   blocks
-    .filter((b) => b.from <= nm && nm <= b.to && b.minAlt <= alt && alt <= b.maxAlt)
+    .filter((b) => {
+      const [bottom, top] = limitsWithHeight(b, flatHeight);
+      return b.from <= nm && nm <= b.to && bottom <= alt && alt <= top;
+    })
     .sort((a, b) => b.maxAlt - a.maxAlt || b.minAlt - a.minAlt || compareSectorNames(a.owner, b.owner));
 
 const UNLIMITED = 999;

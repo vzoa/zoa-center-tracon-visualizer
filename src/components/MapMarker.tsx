@@ -1,6 +1,7 @@
 import { Component, createEffect, createResource, JSX, onCleanup, Show } from 'solid-js';
 import { useMapContext } from 'solid-map-gl';
 import { Coord } from '~/lib/routeTypes';
+import { clamp } from '~/lib/utils';
 
 interface MapMarkerProps {
   position: Coord;
@@ -27,8 +28,14 @@ export const MapMarker: Component<MapMarkerProps> = (props) => {
       rotationAlignment: alignment,
       pitchAlignment: alignment,
     });
+    // Mapbox only notices a release over the map. With the capture, the map gets the events of the whole
+    // drag, and the click after it goes to the marker.
+    if (props.onDrag) element.addEventListener('pointerdown', (evt) => element.setPointerCapture(evt.pointerId));
     marker.on('drag', () => {
-      const { lng, lat } = marker.getLngLat();
+      // The mouse can leave the map, the marker can't.
+      const { clientWidth, clientHeight } = ctx.map.getContainer();
+      const { x, y } = ctx.map.project(marker.getLngLat());
+      const { lng, lat } = ctx.map.unproject([clamp(x, 0, clientWidth), clamp(y, 0, clientHeight)]);
       props.onDrag?.({ lat, lon: lng });
       marker.setLngLat([props.position.lon, props.position.lat]);
     });

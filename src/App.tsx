@@ -1,5 +1,17 @@
 import { makePersisted } from '@solid-primitives/storage';
-import { Accessor, Component, createEffect, createMemo, createSignal, DEV, For, Setter, Show, untrack } from 'solid-js';
+import {
+  Accessor,
+  Component,
+  createEffect,
+  createMemo,
+  createSignal,
+  DEV,
+  For,
+  onCleanup,
+  Setter,
+  Show,
+  untrack,
+} from 'solid-js';
 import { BEARING_3D_OFFSET, DEFAULT_CRUISE_ALTITUDE, DEFAULT_SETTINGS, PITCH_3D } from '~/lib/defaults';
 import { Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '~/components/ui-core';
 import { MapStyleSelector } from '~/components/MapStyleSelector';
@@ -389,10 +401,20 @@ const App: Component = () => {
       ),
   );
 
+  /** Whether the last press closed a menu. The click that it starts isn't meant for the map. */
+  let hasClosedMenu = false;
+  const handlePress = () => {
+    hasClosedMenu = openMenu() !== null || document.querySelector('[role=listbox]') !== null;
+  };
+  // In the capture phase, to come before the menus close.
+  window.addEventListener('pointerdown', handlePress, true);
+  onCleanup(() => window.removeEventListener('pointerdown', handlePress, true));
+
   const handleMapClick = (evt: MapMouseEvent) => {
     // The markers of the side view are on the map too.
     const isOnMarker = (evt.originalEvent.target as Element).closest('.mapboxgl-marker') !== null;
-    if (sideView.isOpen() && !isOnMarker) sideView.placeAt({ lat: evt.lngLat.lat, lon: evt.lngLat.lng });
+    if (!sideView.isOpen() || isOnMarker || hasClosedMenu) return;
+    sideView.placeAt({ lat: evt.lngLat.lat, lon: evt.lngLat.lng });
   };
 
   const altitudeHover = (evt: MapMouseEvent) => {

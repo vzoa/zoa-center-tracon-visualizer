@@ -23,8 +23,8 @@ const ROUTE_ANCHOR_LAYER_ID = 'route-zorder-anchor';
 
 export const AviationOverlayLayers: Component<AviationOverlayLayersProps> = (props) => {
   // Two fix sources (procedure vs route) instead of one: with a single source, the
-  // first labels stayed invisible until the data was set again. (Mapbox symbol layers
-  // added right after addSource sometimes need that. SourceData does it on mount.)
+  // first labels stayed invisible until the data was set again. SourceData doesn't do
+  // that on mount. With two sources, the first labels don't need it (Mapbox 3.37.1).
   const procedureFixFeatures = createMemo(() =>
     aggregateOverlayFixFeatures(props.overlays.filter((o) => o.kind !== 'route')),
   );
