@@ -134,7 +134,7 @@ const prefetchBodyTokens = (tokens: BodyToken[]): void => {
 };
 
 /** A route with only an endpoint pair: nothing drawn, no procedures. */
-const emptyRoute = (input: RouteInput): Route => ({
+export const emptyRoute = (input: RouteInput): Route => ({
   departure: input.departure,
   destination: input.destination,
   raw: input.raw,

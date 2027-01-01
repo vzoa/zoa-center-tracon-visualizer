@@ -1,5 +1,3 @@
-export type FixKind = 'fix' | 'frd' | 'latlon';
-
 export interface FixCandidate {
   identifier: string;
   lat: number;
@@ -7,8 +5,10 @@ export interface FixCandidate {
 }
 
 export interface DisplayedFix {
-  id: string;
+  /** What the user typed, in upper case. Each input is in the list once. */
   input: string;
-  kind: FixKind;
+  /** Empty while loading, and when there is a problem. */
   candidates: FixCandidate[];
+  isLoading: boolean;
+  problem: string | null;
 }

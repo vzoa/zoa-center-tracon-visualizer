@@ -1,10 +1,13 @@
-import { Component, createSignal, For, Show } from 'solid-js';
+import { batch, Component, createSignal, For, Show } from 'solid-js';
+import { RemoveAllButton } from '~/components/RemoveAllButton';
+import { RetryButton } from '~/components/RetryButton';
 import { DisplayedFix } from '~/lib/fixesTypes';
 
 interface FixesPanelProps {
   fixes: DisplayedFix[];
   onAdd: (input: string) => Promise<string | null>;
-  onRemove: (id: string) => void;
+  onRetry: (input: string) => void;
+  onRemove: (input: string) => void;
 }
 
 export const FixesPanel: Component<FixesPanelProps> = (props) => {
@@ -71,10 +74,20 @@ export const FixesPanel: Component<FixesPanelProps> = (props) => {
                       {entry.candidates.length} matches
                     </span>
                   </Show>
+                  <Show when={entry.isLoading}>
+                    <span class="text-slate-400 text-xs shrink-0">Loading…</span>
+                  </Show>
+                  <Show when={entry.problem}>
+                    <span class="text-red-300 text-xs shrink-0">{entry.problem}</span>
+                  </Show>
                 </div>
+                <div class="flex-1" />
+                <Show when={entry.problem}>
+                  <RetryButton label={entry.input} onClick={() => props.onRetry(entry.input)} />
+                </Show>
                 <button
                   type="button"
-                  onClick={() => props.onRemove(entry.id)}
+                  onClick={() => props.onRemove(entry.input)}
                   class="text-red-400 hover:text-red-300 focus:outline-none cursor-pointer shrink-0 ml-2"
                   title="Remove"
                   aria-label={`Remove ${entry.input}`}
@@ -94,6 +107,10 @@ export const FixesPanel: Component<FixesPanelProps> = (props) => {
             )}
           </For>
         </div>
+        <RemoveAllButton
+          count={props.fixes.length}
+          onClick={() => batch(() => props.fixes.forEach((entry) => props.onRemove(entry.input)))}
+        />
       </Show>
     </div>
   );

@@ -1,40 +1,26 @@
 import { Component, createSignal, For, Show } from 'solid-js';
+import { RemoveAllButton } from '~/components/RemoveAllButton';
+import { RetryButton } from '~/components/RetryButton';
 import { Checkbox } from '~/components/ui-core/Checkbox';
-import {
-  AirportSection,
-  Procedure,
-  ProcedureDisplayState,
-  ProcedureKind,
-  ProcedureSubsection,
-} from '~/lib/types';
-import { createStore, produce } from 'solid-js/store';
-import { isUnknownAirport, loadAirportProcedures } from '~/lib/procedureApi';
-import { isRunwayTransition } from '~/lib/routeFilter';
+import { AirportSection } from '~/lib/types';
+import { AirportSections, SUBSECTION_ORDER } from '~/lib/useAirportSections';
 
 interface AirportProceduresProps {
-  onProcedureToggle: (procedure: Procedure, isDisplayed: boolean) => void;
+  airports: AirportSections;
 }
 
-const SUBSECTION_ORDER: { key: 'sids' | 'stars' | 'apps'; kind: ProcedureKind; label: string; name: string }[] = [
-  { key: 'sids', kind: 'sid', label: 'SIDs', name: 'SIDs' },
-  { key: 'stars', kind: 'star', label: 'STARs', name: 'STARs' },
-  { key: 'apps', kind: 'app', label: 'APPs', name: 'approaches' },
-];
-
-const buildSubsection = (procedures: Procedure[], loadFailed: boolean): ProcedureSubsection => ({
-  isExpanded: false,
-  loadFailed,
-  items: procedures.map((p) => ({ id: p.identifier, isDisplayed: false, procedure: p })),
-});
+/** Something is missing, but not everything: then `error` says so. */
+const isIncomplete = (section: AirportSection): boolean =>
+  section.infoFailed || SUBSECTION_ORDER.some(({ key }) => section.subsections[key].loadFailed);
 
 export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
   const [airportInput, setAirportInput] = createSignal('');
   const [error, setError] = createSignal<string | null>(null);
   const [isLoading, setIsLoading] = createSignal(false);
-  const [airportSections, setAirportSections] = createStore<AirportSection[]>([]);
 
   const handleAirportSubmit = async (e: Event) => {
     e.preventDefault();
+    if (isLoading()) return;
     const airport = airportInput().trim().toUpperCase();
 
     if (!airport) {
@@ -42,99 +28,19 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
       return;
     }
 
-    if (airportSections.some((section) => section.id === airport)) {
-      setError('This airport has already been added');
-      return;
-    }
-
     setError(null);
     setIsLoading(true);
 
     try {
-      const pack = await loadAirportProcedures(airport);
-      const { sids, stars, apps, failed } = pack;
-      if (SUBSECTION_ORDER.every(({ kind }) => failed.includes(kind))) {
-        setError(`Could not load procedures for ${airport}, try again`);
-        return;
-      }
-      if (isUnknownAirport(pack) && failed.length === 0 && [sids, stars, apps].every((l) => l.length === 0)) {
-        setError(`${airport} is not in the nav data`);
-        return;
-      }
-
-      setAirportSections(
-        produce((sections) => {
-          sections.push({
-            id: airport,
-            isExpanded: true,
-            infoFailed: failed.includes('info'),
-            runwaysFailed:
-              failed.includes('app') && sids.some((p) => p.sequences.some((s) => isRunwayTransition(s.transition))),
-            subsections: {
-              sids: buildSubsection(sids, failed.includes('sid')),
-              stars: buildSubsection(stars, failed.includes('star')),
-              apps: buildSubsection(apps, failed.includes('app')),
-            },
-          });
-        }),
-      );
-
-      setAirportInput('');
-      setError(null);
+      const problem = await props.airports.add(airport);
+      setError(problem);
+      if (!problem) setAirportInput('');
     } catch (err) {
       console.error('Error fetching procedures:', err);
       setError(err instanceof Error ? err.message : 'Failed to fetch procedures');
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const toggleSection = (airportId: string) => {
-    setAirportSections(
-      (section) => section.id === airportId,
-      produce((section) => {
-        section.isExpanded = !section.isExpanded;
-      }),
-    );
-  };
-
-  const toggleSubsection = (airportId: string, key: 'sids' | 'stars' | 'apps') => {
-    setAirportSections(
-      (section) => section.id === airportId,
-      produce((section) => {
-        section.subsections[key].isExpanded = !section.subsections[key].isExpanded;
-      }),
-    );
-  };
-
-  const deleteSection = (airportId: string) => {
-    const section = airportSections.find((s) => s.id === airportId);
-    if (section) {
-      for (const { key } of SUBSECTION_ORDER) {
-        for (const item of section.subsections[key].items) {
-          if (item.isDisplayed) props.onProcedureToggle(item.procedure, false);
-        }
-      }
-    }
-    setAirportSections((sections) => sections.filter((s) => s.id !== airportId));
-  };
-
-  const toggleItem = (
-    airportId: string,
-    key: 'sids' | 'stars' | 'apps',
-    item: ProcedureDisplayState,
-    checked: boolean,
-  ) => {
-    setAirportSections(
-      (a) => a.id === airportId,
-      'subsections',
-      key,
-      'items',
-      (i) => i.id === item.id,
-      'isDisplayed',
-      checked,
-    );
-    props.onProcedureToggle(item.procedure, checked);
   };
 
   return (
@@ -165,13 +71,14 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
       </form>
 
       <div class="space-y-4">
-        <For each={airportSections}>
+        <For each={props.airports.sections}>
           {(section) => (
             <div class="bg-slate-800 rounded py-4">
               <div class="flex items-center space-x-3">
                 <button
-                  onClick={() => toggleSection(section.id)}
-                  class="text-slate-300 hover:text-white focus:outline-none"
+                  onClick={() => props.airports.toggleSection(section.id)}
+                  disabled={!section.isLoaded}
+                  class="text-slate-300 hover:text-white focus:outline-none disabled:opacity-40"
                   title={section.isExpanded ? 'Collapse' : 'Expand'}
                 >
                   <svg
@@ -185,7 +92,7 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                 </button>
                 <h3 class="text-white font-mono flex-grow">{section.id}</h3>
                 <button
-                  onClick={() => deleteSection(section.id)}
+                  onClick={() => props.airports.remove(section.id)}
                   class="text-red-400 hover:text-red-300 focus:outline-none"
                   title="Remove airport"
                 >
@@ -199,19 +106,29 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                   </svg>
                 </button>
               </div>
-              <Show when={section.isExpanded}>
+              {/* Also while collapsed, as saved airports are after a reload. */}
+              <div class="pl-4 text-xs space-y-1">
+                <Show when={section.isLoading}>
+                  <p class="text-slate-400">Loading…</p>
+                </Show>
+                <Show when={!section.isLoading && (section.error || isIncomplete(section))}>
+                  <p class="text-red-400">{section.error ?? 'Could not load everything.'}</p>
+                  <RetryButton label={section.id} onClick={() => props.airports.retry(section.id)} />
+                </Show>
+                <For each={section.notices}>{(notice) => <p class="text-amber-300">{notice}</p>}</For>
+              </div>
+              <Show when={section.isExpanded && section.isLoaded}>
                 <div class="mt-3 space-y-2 pl-4">
                   <Show when={section.infoFailed}>
                     <p class="text-red-400 text-xs">
                       Could not load the magnetic variation and the elevation, so headings and curved legs are
                       drawn in the wrong direction. In 3D, SIDs start at 0 ft, and STARs without altitudes stay at
-                      cruise. Remove the airport and add it again to retry.
+                      cruise.
                     </p>
                   </Show>
                   <Show when={section.runwaysFailed}>
                     <p class="text-red-400 text-xs">
                       Could not load the runway positions, so SIDs are drawn without their legs from the runway.
-                      Remove the airport and add it again to retry.
                     </p>
                   </Show>
                   <For each={SUBSECTION_ORDER}>
@@ -220,7 +137,7 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                       return (
                         <div>
                           <button
-                            onClick={() => toggleSubsection(section.id, sub.key)}
+                            onClick={() => props.airports.toggleSubsection(section.id, sub.key)}
                             class="flex items-center space-x-2 text-slate-200 hover:text-white focus:outline-none w-full"
                           >
                             <svg
@@ -248,7 +165,7 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                                 fallback={
                                   <p class="text-slate-400 text-xs italic">
                                     {subsection.loadFailed
-                                      ? `Could not load ${sub.name}. Remove the airport and add it again to retry.`
+                                      ? `Could not load ${sub.name}.`
                                       : `No ${sub.name} published.`}
                                   </p>
                                 }
@@ -258,7 +175,9 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
                                     <Checkbox
                                       label={item.id}
                                       checked={item.isDisplayed}
-                                      onChange={(checked) => toggleItem(section.id, sub.key, item, checked)}
+                                      onChange={(checked) =>
+                                        props.airports.toggleProcedure(section.id, sub.key, item.procedure, checked)
+                                      }
                                     />
                                   )}
                                 </For>
@@ -275,6 +194,7 @@ export const AirportProcedures: Component<AirportProceduresProps> = (props) => {
           )}
         </For>
       </div>
+      <RemoveAllButton count={props.airports.sections.length} onClick={props.airports.removeAll} />
     </div>
   );
 };

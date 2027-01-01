@@ -1,13 +1,17 @@
 import { Component, createSignal, onMount, Show } from 'solid-js';
 import { ChartArea, ChevronRight, X } from 'lucide-solid';
 import { CruiseAltitudeInput } from '~/components/CruiseAltitudeInput';
+import { RetryButton } from '~/components/RetryButton';
 import { RouteProblems } from '~/components/RouteProblems';
+import { isDrawable } from '~/lib/displayedRoutes';
 import { routeTotalNm } from '~/lib/routeGeojson';
 import { DisplayedRoute, Route } from '~/lib/routeTypes';
 import { cn } from '~/lib/utils';
 
 interface RouteListItemProps {
   entry: DisplayedRoute;
+  isLoading: boolean;
+  onRetry: () => void;
   onRemove: () => void;
   /** Feet. */
   cruise: number;
@@ -32,7 +36,9 @@ export const RouteListItem: Component<RouteListItemProps> = (props) => {
   const [isExpanded, setIsExpanded] = createSignal(problemCount() > 0);
   let ref!: HTMLDivElement;
   onMount(() => {
-    if (problemCount() > 0) ref.scrollIntoView({ block: 'nearest' });
+    // Saved routes are built while the menu is closed. The menu would then open scrolled down.
+    const isMenuOpen = getComputedStyle(ref).visibility === 'visible';
+    if (problemCount() > 0 && isMenuOpen) ref.scrollIntoView({ block: 'nearest' });
   });
 
   return (
@@ -58,10 +64,15 @@ export const RouteListItem: Component<RouteListItemProps> = (props) => {
               <span class="text-white font-mono text-sm">
                 {route().departure} → {route().destination}
               </span>
-              <Show when={problemCount() > 0}>
-                <span class="text-red-300 text-xs">
-                  {problemCount()} {problemCount() === 1 ? 'problem' : 'problems'}
-                </span>
+              <Show
+                when={!props.isLoading}
+                fallback={<span class="text-slate-400 text-xs">Loading…</span>}
+              >
+                <Show when={problemCount() > 0}>
+                  <span class="text-red-300 text-xs">
+                    {problemCount()} {problemCount() === 1 ? 'problem' : 'problems'}
+                  </span>
+                </Show>
               </Show>
             </div>
             <Show when={!isExpanded()}>
@@ -73,8 +84,9 @@ export const RouteListItem: Component<RouteListItemProps> = (props) => {
           type="button"
           aria-pressed={props.isInSideView}
           onClick={props.onSideViewToggle}
+          disabled={!isDrawable(route())}
           class={cn(
-            'shrink-0 ml-2 p-0.5 rounded cursor-pointer',
+            'shrink-0 ml-2 p-0.5 rounded cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed',
             props.isInSideView ? 'bg-blue-600 text-white' : 'text-slate-300 hover:text-white',
           )}
           title={props.isInSideView ? 'Close the side view' : 'Side view along this route'}
@@ -111,6 +123,9 @@ export const RouteListItem: Component<RouteListItemProps> = (props) => {
           </div>
           <Show when={problemCount() > 0}>
             <RouteProblems errors={route().errors} />
+            <Show when={!props.isLoading}>
+              <RetryButton label={`${route().departure} to ${route().destination} ${text()}`} onClick={props.onRetry} />
+            </Show>
           </Show>
         </div>
       </Show>

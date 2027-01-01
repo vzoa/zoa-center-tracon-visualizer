@@ -1,4 +1,5 @@
-import { Component, createSignal, For, Show } from 'solid-js';
+import { batch, Component, createSignal, For, Show } from 'solid-js';
+import { RemoveAllButton } from '~/components/RemoveAllButton';
 import { RouteListItem } from '~/components/RouteListItem';
 import { RouteProblems } from '~/components/RouteProblems';
 import { isSameRoute } from '~/lib/displayedRoutes';
@@ -8,7 +9,9 @@ import { cn } from '~/lib/utils';
 interface RoutePanelProps {
   routes: DisplayedRoute[];
   onAdd: (input: RouteInput) => Promise<RouteAddResult>;
+  onRetry: (id: string) => void;
   onRemove: (id: string) => void;
+  isRouteLoading: (id: string) => boolean;
   /** Feet: the route's own cruise altitude, or the default. */
   cruiseOf: (routeId: string) => number;
   /** Null: back to the default. */
@@ -146,6 +149,8 @@ export const RoutePanel: Component<RoutePanelProps> = (props) => {
             {(entry) => (
               <RouteListItem
                 entry={entry}
+                isLoading={props.isRouteLoading(entry.id)}
+                onRetry={() => props.onRetry(entry.id)}
                 onRemove={() => handleRemove(entry)}
                 cruise={props.cruiseOf(entry.id)}
                 onCruiseChange={(feet) => props.onCruiseChange(entry.id, feet)}
@@ -155,6 +160,7 @@ export const RoutePanel: Component<RoutePanelProps> = (props) => {
             )}
           </For>
         </div>
+        <RemoveAllButton count={props.routes.length} onClick={() => batch(() => props.routes.forEach(handleRemove))} />
       </Show>
     </div>
   );

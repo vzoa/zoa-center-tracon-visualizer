@@ -8,7 +8,8 @@ interface FixesDropdownProps {
   onClose: () => void;
   fixes: DisplayedFix[];
   onFixAdd: (input: string) => Promise<string | null>;
-  onFixRemove: (id: string) => void;
+  onFixRetry: (input: string) => void;
+  onFixRemove: (input: string) => void;
 }
 
 export const FixesDropdown: Component<FixesDropdownProps> = (props) => (
@@ -22,6 +23,7 @@ export const FixesDropdown: Component<FixesDropdownProps> = (props) => (
     <FixesPanel
       fixes={props.fixes}
       onAdd={props.onFixAdd}
+      onRetry={props.onFixRetry}
       onRemove={props.onFixRemove}
     />
   </MenuDropdown>

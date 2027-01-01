@@ -2,7 +2,7 @@ import { Component, JSX } from 'solid-js';
 import { ProceduresDropdown } from './ProceduresDropdown';
 import { RouteDropdown } from './RouteDropdown';
 import { FixesDropdown } from './FixesDropdown';
-import { Procedure } from '~/lib/types';
+import { AirportSections } from '~/lib/useAirportSections';
 import { DisplayedRoute, RouteAddResult, RouteInput } from '~/lib/routeTypes';
 import { DisplayedFix } from '~/lib/fixesTypes';
 
@@ -11,10 +11,12 @@ export type OpenMenu = 'procedures' | 'route' | 'fixes' | null;
 interface TopMenuBarProps {
   openMenu: OpenMenu;
   setOpenMenu: (m: OpenMenu) => void;
-  onProcedureToggle: (procedure: Procedure, isDisplayed: boolean) => void;
+  airports: AirportSections;
   routes: DisplayedRoute[];
   onRouteAdd: (input: RouteInput) => Promise<RouteAddResult>;
+  onRouteRetry: (id: string) => void;
   onRouteRemove: (id: string) => void;
+  isRouteLoading: (id: string) => boolean;
   cruiseOf: (routeId: string) => number;
   onCruiseChange: (routeId: string, feet: number | null) => void;
   /** The route in the side view. */
@@ -22,7 +24,8 @@ interface TopMenuBarProps {
   onSideViewToggle: (routeId: string) => void;
   fixes: DisplayedFix[];
   onFixAdd: (input: string) => Promise<string | null>;
-  onFixRemove: (id: string) => void;
+  onFixRetry: (input: string) => void;
+  onFixRemove: (input: string) => void;
   children?: JSX.Element;
 }
 
@@ -50,7 +53,7 @@ export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
         <ProceduresDropdown
           isOpen={props.openMenu === 'procedures'}
           onClose={close}
-          onProcedureToggle={props.onProcedureToggle}
+          airports={props.airports}
         />
       </div>
       <div class="relative">
@@ -67,7 +70,9 @@ export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
           onClose={close}
           routes={props.routes}
           onRouteAdd={props.onRouteAdd}
+          onRouteRetry={props.onRouteRetry}
           onRouteRemove={props.onRouteRemove}
+          isRouteLoading={props.isRouteLoading}
           cruiseOf={props.cruiseOf}
           onCruiseChange={props.onCruiseChange}
           sideViewRouteId={props.sideViewRouteId}
@@ -88,6 +93,7 @@ export const TopMenuBar: Component<TopMenuBarProps> = (props) => {
           onClose={close}
           fixes={props.fixes}
           onFixAdd={props.onFixAdd}
+          onFixRetry={props.onFixRetry}
           onFixRemove={props.onFixRemove}
         />
       </div>
